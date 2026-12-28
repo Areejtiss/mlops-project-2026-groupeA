@@ -174,3 +174,24 @@ def test_find_training_file_by_md5(
     assert find_training_file(file_md5(b), candidates) == b
     assert find_training_file(file_md5(train), candidates) == train
     assert find_training_file("0" * 32, candidates) is None
+
+
+# --- review fixes (adversarial review of lot B) ----------------------------
+
+
+def test_a_single_repeated_id_is_refused(
+    frames: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame], params: Params
+) -> None:
+    _, batch, forbidden = frames
+    once = pd.concat([batch, batch.iloc[:1]], ignore_index=True)
+    with pytest.raises(ValueError, match="1 repeated client id"):
+        validate_batch(once, params, forbidden[params.id_col])
+
+
+def test_a_single_leaked_row_is_refused(
+    frames: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame], params: Params
+) -> None:
+    _, batch, forbidden = frames
+    leaky = pd.concat([batch, forbidden.iloc[:1]], ignore_index=True)
+    with pytest.raises(ValueError, match="1 rows of the test or hold-out"):
+        validate_batch(leaky, params, forbidden[params.id_col])
