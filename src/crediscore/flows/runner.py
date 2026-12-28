@@ -74,10 +74,25 @@ def model_version_hash(alias: str) -> str | None:
 
 
 def log_refreshed_file(path: Path, md5: str) -> None:
-    """Keep a refreshed training file in MLflow, findable by its md5."""
-    mlflow.set_experiment(DATA_EXPERIMENT)
-    with mlflow.start_run(run_name="refresh", tags={HASH_TAG: md5}):
-        mlflow.log_artifact(str(path))
+    """Keep a refreshed training file in MLflow, findable by its md5.
+
+    Uses the client API: the fluent ``mlflow.start_run`` prints an emoji
+    ("View run ...") that crashes on a cp1252 stdout (Windows worker, log file).
+    """
+    client = MlflowClient()
+    experiment = client.get_experiment_by_name(DATA_EXPERIMENT)
+    experiment_id = (
+        client.create_experiment(DATA_EXPERIMENT)
+        if experiment is None
+        else experiment.experiment_id
+    )
+    run = client.create_run(experiment_id, run_name="refresh", tags={HASH_TAG: md5})
+    try:
+        client.log_artifact(run.info.run_id, str(path))
+    except BaseException:
+        client.set_terminated(run.info.run_id, status="FAILED")
+        raise
+    client.set_terminated(run.info.run_id)
 
 
 def download_refreshed_file(md5: str, dest_dir: Path) -> Path | None:

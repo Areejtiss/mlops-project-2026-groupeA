@@ -10,6 +10,8 @@ from mlflow import MlflowClient
 
 from crediscore.data.refresh import file_md5
 from crediscore.flows.runner import (
+    DATA_EXPERIMENT,
+    HASH_TAG,
     download_refreshed_file,
     log_refreshed_file,
     model_version_hash,
@@ -99,3 +101,25 @@ def test_refreshed_file_round_trips_through_mlflow(
     got = download_refreshed_file(md5, tmp_path / "restored")
     assert got is not None and file_md5(got) == md5
     assert download_refreshed_file("0" * 32, tmp_path / "restored") is None
+
+
+def test_logging_a_refreshed_file_does_not_use_the_fluent_api(
+    tracking: MlflowClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # mlflow.start_run/end_run print "🏃 View run ..." for an http server,
+    # which crashes on a Windows console or a redirected cp1252 stdout.
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("fluent MLflow API used")
+
+    monkeypatch.setattr(mlflow, "start_run", forbidden)
+    monkeypatch.setattr(mlflow, "end_run", forbidden)
+    path = tmp_path / "train_y.parquet"
+    pd.DataFrame({"a": [4, 5]}).to_parquet(path)
+    md5 = file_md5(path)
+    log_refreshed_file(path, md5)
+    experiment = tracking.get_experiment_by_name(DATA_EXPERIMENT)
+    assert experiment is not None
+    (run,) = tracking.search_runs([experiment.experiment_id])
+    assert run.info.status == "FINISHED"
+    assert run.info.run_name == "refresh"
+    assert run.data.tags[HASH_TAG] == md5
