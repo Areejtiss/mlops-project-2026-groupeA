@@ -97,14 +97,16 @@ def run(**kwargs: Any) -> str:
 def test_no_champion_triggers_the_bootstrap_without_drift(fake: Fake) -> None:
     fake.champion = None
     assert run(trigger="subflow") == "bootstrap_triggered (kept_champion)"
-    assert fake.subflows == [{"new_batches": [], "sync": False}]
+    assert fake.subflows == [{"new_batches": [], "sync": False, "params_file": PARAMS}]
     assert fake.calls == []
 
 
 def test_bootstrap_through_the_deployment(fake: Fake) -> None:
     fake.champion = None
     assert run() == "bootstrap_triggered"
-    assert fake.deployments == [(mf.TRAINING_DEPLOYMENT, {"new_batches": []}, 0)]
+    assert fake.deployments == [
+        (mf.TRAINING_DEPLOYMENT, {"new_batches": [], "params_file": PARAMS}, 0)
+    ]
 
 
 def test_bootstrap_not_triggered_in_none_mode(fake: Fake) -> None:
@@ -162,13 +164,19 @@ def test_no_alert_triggers_nothing_and_marks_the_batch(fake: Fake) -> None:
 def test_an_alert_retrains_on_the_batch_as_a_subflow(fake: Fake) -> None:
     batch = incoming("b.parquet", b"b", 1_000)
     assert run(trigger="subflow") == "retraining_triggered (kept_champion)"
-    assert fake.subflows == [{"new_batches": [str(batch)], "sync": False}]
+    assert fake.subflows == [
+        {"new_batches": [str(batch)], "sync": False, "params_file": PARAMS}
+    ]
 
 
 def test_an_alert_fires_the_deployment_without_waiting(fake: Fake) -> None:
     assert run(current="b.parquet") == "retraining_triggered"
     assert fake.deployments == [
-        (mf.TRAINING_DEPLOYMENT, {"new_batches": ["b.parquet"]}, 0)
+        (
+            mf.TRAINING_DEPLOYMENT,
+            {"new_batches": ["b.parquet"], "params_file": PARAMS},
+            0,
+        )
     ]
 
 
@@ -176,7 +184,7 @@ def test_a_test_set_scenario_is_never_added_to_the_training_data(
     fake: Fake,
 ) -> None:
     run(current="crisis.parquet", trigger="subflow", retrain_on_batch=False)
-    assert fake.subflows == [{"new_batches": [], "sync": False}]
+    assert fake.subflows == [{"new_batches": [], "sync": False, "params_file": PARAMS}]
 
 
 def test_the_drift_summary_is_published(fake: Fake) -> None:
@@ -235,3 +243,37 @@ def test_cli_defaults_to_a_local_subflow(monkeypatch: pytest.MonkeyPatch) -> Non
         "with_model": False,
         "retrain_on_batch": False,
     }
+
+
+# --- review fixes (adversarial review of lot B) ----------------------------
+
+
+def test_the_reference_is_the_test_set() -> None:
+    assert mf.REFERENCE == Path("data/processed/test.parquet")
+
+
+def test_latest_html_is_the_newest(tmp_path: Path) -> None:
+    for name, mtime in (("b.html", 2_000), ("a.html", 1_000), ("c.html", 1_500)):
+        (tmp_path / name).write_text("x", "utf-8")
+        os.utime(tmp_path / name, (mtime, mtime))
+    assert mf.latest_html(tmp_path) == tmp_path / "b.html"
+
+
+def test_a_batch_refused_by_training_is_marked_and_not_retried(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refusing_flow(**kwargs: Any) -> TrainingResult:
+        raise ValueError("b.parquet: invalid training batch: 3 repeated client id(s)")
+
+    monkeypatch.setattr(mf, "training_flow", refusing_flow)
+    batch = incoming("b.parquet", b"b", 1_000)
+    assert run(trigger="subflow") == "retraining_refused (invalid batch)"
+    assert mf.read_processed(mf.PROCESSED_FILE) == [file_md5(batch)]
+    assert run(trigger="subflow") == "no_new_batch"
+
+
+def test_the_params_file_is_passed_to_the_training_flow(fake: Fake) -> None:
+    run(current="b.parquet", trigger="subflow")
+    run(current="b.parquet")
+    assert fake.subflows[0]["params_file"] == PARAMS
+    assert fake.deployments[0][1]["params_file"] == PARAMS

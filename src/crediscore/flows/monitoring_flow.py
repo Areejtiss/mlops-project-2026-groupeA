@@ -17,7 +17,9 @@ Scheduled every morning (prefect.yaml). One run:
    AUC drop is measured. Its `alert` key (contract 4) is the only decision.
 4. Alert: trigger the training flow with the batch as new data, through the
    `crediscore-training` deployment (production), as a subflow (local demo,
-   no server) or not at all. The batch is marked processed only then.
+   no server) or not at all. The batch is marked processed once the drift
+   check is done and the trigger sent (also with trigger "none", and when
+   the training flow refuses it as invalid data: it would fail again).
 
 Status of a run: bootstrap_triggered / bootstrap_not_triggered, no_new_batch,
 no_alert, retraining_triggered / alert_not_triggered (a subflow run adds
@@ -29,7 +31,7 @@ import json
 from pathlib import Path
 from typing import Literal
 
-from prefect import flow, task
+from prefect import flow, get_run_logger, task
 from prefect.artifacts import create_markdown_artifact
 from prefect.deployments import run_deployment
 
@@ -106,16 +108,26 @@ def detect_drift(
     return alert
 
 
-def trigger_training(mode: Trigger, new_batches: list[str]) -> str:
+def trigger_training(mode: Trigger, new_batches: list[str], params_file: str) -> str:
     """Start the training flow; returns what was done, for the status."""
     if mode == "none":
         return "alert_not_triggered"
     if mode == "subflow":
-        result = training_flow(new_batches=new_batches, sync=False)
+        try:
+            result = training_flow(
+                new_batches=new_batches, sync=False, params_file=params_file
+            )
+        except ValueError as err:
+            # validate_batch refused the batch (e.g. repeated ids): checking
+            # it again every morning would fail the same way.
+            get_run_logger().warning("training refused the batch: %s", err)
+            return "retraining_refused (invalid batch)"
         return f"retraining_triggered ({result.status})"
     # timeout=0: fire and return, the retraining has its own run (~1 min)
     run_deployment(
-        TRAINING_DEPLOYMENT, parameters={"new_batches": new_batches}, timeout=0
+        TRAINING_DEPLOYMENT,
+        parameters={"new_batches": new_batches, "params_file": params_file},
+        timeout=0,
     )
     return "retraining_triggered"
 
@@ -146,7 +158,9 @@ def monitoring_flow(
     if runner.model_version_hash("champion") is None:
         if trigger == "none":
             return "bootstrap_not_triggered"
-        return trigger_training(trigger, []).replace("retraining", "bootstrap")
+        return trigger_training(trigger, [], params_file).replace(
+            "retraining", "bootstrap"
+        )
     if current is not None:
         batch, md5 = Path(current), None
     else:
@@ -156,7 +170,9 @@ def monitoring_flow(
         batch, md5 = picked
     alert = detect_drift(batch, REFERENCE, with_model, key_features)
     if alert:
-        status = trigger_training(trigger, [str(batch)] if retrain_on_batch else [])
+        status = trigger_training(
+            trigger, [str(batch)] if retrain_on_batch else [], params_file
+        )
     else:
         status = "no_alert"
     if md5 is not None:
