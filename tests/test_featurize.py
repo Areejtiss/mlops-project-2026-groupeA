@@ -11,6 +11,7 @@ from crediscore.data.featurize import (
     DAYS_EMPLOYED_SENTINEL,
     add_derived_features,
     drop_sparse_columns,
+    ext_source_flags,
     featurize,
     fix_days_employed,
     safe_divide,
@@ -177,6 +178,38 @@ def test_one_row_request_with_one_field_none(col: str) -> None:
 
 
 # --- sparse columns ------------------------------------------------------------
+
+
+def test_ext_source_flags_count_missing_scores_and_apply_the_thin_rule() -> None:
+    nan = np.nan
+    ext = pd.DataFrame(
+        {
+            "EXT_SOURCE_1": [0.5, nan, nan, 0.5, nan],
+            "EXT_SOURCE_2": [0.5, 0.5, nan, 0.5, nan],
+            "EXT_SOURCE_3": [0.5, 0.5, 0.5, 0.5, nan],
+        }
+    )
+    bureau = pd.Series([1.0, 2.0, 1.0, 0.0, nan])
+    count, thin = ext_source_flags(ext, bureau)
+    assert count.tolist() == [0, 1, 2, 0, 3]
+    assert thin.tolist() == [0, 0, 1, 1, 1]
+
+
+def test_derived_flags_come_from_ext_source_flags() -> None:
+    raw = pd.DataFrame(
+        [
+            raw_row(EXT_SOURCE_1=np.nan, EXT_SOURCE_2=np.nan),
+            raw_row(AMT_REQ_CREDIT_BUREAU_YEAR=0.0),
+            raw_row(),
+        ]
+    )
+    out = add_derived_features(fix_days_employed(raw))
+    count, thin = ext_source_flags(
+        out[["EXT_SOURCE_1", "EXT_SOURCE_2", "EXT_SOURCE_3"]],
+        out["AMT_REQ_CREDIT_BUREAU_YEAR"],
+    )
+    assert out["EXT_SOURCE_MISSING_COUNT"].tolist() == count.tolist()
+    assert out["IS_THIN_FILE"].tolist() == thin.tolist()
 
 
 def test_drop_sparse_columns() -> None:

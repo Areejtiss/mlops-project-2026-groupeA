@@ -106,17 +106,38 @@ def add_derived_features(df: pd.DataFrame) -> pd.DataFrame:
     out["AGE_YEARS"] = -out["DAYS_BIRTH"] / DAYS_PER_YEAR
     out["EMPLOYED_YEARS"] = -out["DAYS_EMPLOYED"] / DAYS_PER_YEAR
 
-    ext_missing = out[EXT_SOURCES].isna().sum(axis=1)
-    out["EXT_SOURCE_MISSING_COUNT"] = ext_missing.astype(int)
-    # Thin file: external bureaus barely know the client (inclusion target).
-    bureau_requests = out["AMT_REQ_CREDIT_BUREAU_YEAR"]
+    missing_count, is_thin = ext_source_flags(
+        out[EXT_SOURCES], out["AMT_REQ_CREDIT_BUREAU_YEAR"]
+    )
+    out["EXT_SOURCE_MISSING_COUNT"] = missing_count
+    out["IS_THIN_FILE"] = is_thin
+    return out
+
+
+def ext_source_flags(
+    ext_sources: pd.DataFrame, bureau_requests: pd.Series
+) -> tuple[pd.Series, pd.Series]:
+    """Missing external scores and the thin-file flag (the one definition).
+
+    A client is "thin file" when external bureaus barely know them: at least
+    two missing EXT_SOURCE scores, or no credit bureau request in the last
+    year (missing or zero). Also used by the drift simulator, which injects
+    missing scores and must keep both flags consistent.
+
+    Args:
+        ext_sources: The EXT_SOURCE_1/2/3 columns.
+        bureau_requests: AMT_REQ_CREDIT_BUREAU_YEAR.
+
+    Returns:
+        (EXT_SOURCE_MISSING_COUNT, IS_THIN_FILE), both integer series.
+    """
+    missing_count = ext_sources.isna().sum(axis=1).astype(int)
     is_thin = (
-        (ext_missing >= THIN_FILE_MIN_MISSING_EXT)
+        (missing_count >= THIN_FILE_MIN_MISSING_EXT)
         | bureau_requests.isna()
         | (bureau_requests == 0)
     )
-    out["IS_THIN_FILE"] = is_thin.astype(int)
-    return out
+    return missing_count, is_thin.astype(int)
 
 
 def output_columns(params: Params) -> list[str]:
