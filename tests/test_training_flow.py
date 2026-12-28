@@ -316,3 +316,44 @@ def test_cli_passes_the_batches(
     monkeypatch.setattr(tf, "training_flow", fake_flow)
     tf.main(["--new-batch", "a.parquet", "--new-batch", "b.parquet", "--no-sync"])
     assert seen == {"new_batches": ["a.parquet", "b.parquet"], "sync": False}
+
+
+# --- review fixes (adversarial review of lot B) ----------------------------
+
+
+def test_promotion_is_judged_on_the_holdout_never_the_test_set(
+    fake: FakeRunner,
+) -> None:
+    fake.decisions = [PROMOTED]
+    run()
+    promote = next(c for c in fake.calls if c[0] == PROMOTE)
+    assert promote[promote.index("--data") + 1] == str(
+        Path("data/processed/holdout.parquet")
+    )
+
+
+def test_a_batch_that_leaks_holdout_rows_is_refused(
+    fake: FakeRunner, tmp_path: Path
+) -> None:
+    leaked = pd.read_parquet("data/processed/holdout.parquet").iloc[:1]
+    fresh = pd.read_parquet("batch.parquet").iloc[:99]
+    pd.concat([fresh, leaked]).to_parquet(tmp_path / "leaky.parquet", index=False)
+    with pytest.raises(ValueError, match="1 rows of the test or hold-out"):
+        run(new_batches=["leaky.parquet"])
+    assert TRAIN not in fake.modules()
+
+
+def test_a_promotion_retry_that_finds_no_challenger_fails_loudly(
+    fake: FakeRunner,
+) -> None:
+    fake.codes[PROMOTE] = [1]
+    fake.decisions = [
+        {"promote": False, "failed": ["error", "tag write failed"]},
+        {"promote": False, "failed": ["no_challenger"]},
+    ]
+    with pytest.raises(StepError, match="check the registry"):
+        run()
+
+
+def test_register_is_explicitly_never_retried() -> None:
+    assert tf.register.retries == 0

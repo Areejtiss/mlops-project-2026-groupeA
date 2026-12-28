@@ -202,3 +202,11 @@ def test_pick_the_newest_unprocessed_batch() -> None:
     )
     assert pick_new_batch(candidates, {"md5a", "md5b", "md5c"}) is None
     assert pick_new_batch([], set()) is None
+
+
+@pytest.mark.parametrize("reason", ["no_challenger", "already_champion"])
+def test_a_vanished_challenger_after_registration_is_an_error(reason: str) -> None:
+    # Review of lot B: a retried promote whose first attempt moved @champion
+    # answers no_challenger; reading it as a refusal would hide the promotion.
+    with pytest.raises(StepError, match="check the registry"):
+        promotion_outcome(1, {"promote": False, "failed": [reason]})

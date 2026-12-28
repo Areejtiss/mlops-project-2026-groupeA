@@ -170,7 +170,7 @@ def train(train_file: Path) -> None:
         raise StepError(f"train failed with exit code {code}")
 
 
-@task
+@task(retries=0)
 def register(train_file: Path) -> RegistryOutcome:
     """Register the run as @challenger. Never retried (hand-off 2.3)."""
     return registry_outcome(runner.run_module(registry_command(train_file)))

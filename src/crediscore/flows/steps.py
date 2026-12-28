@@ -129,7 +129,8 @@ def promotion_outcome(
 
     Raises:
         StepError: On an error, a missing decision, an unexpected exit code,
-            or a code that contradicts the decision.
+            a code that contradicts the decision, or no challenger to judge
+            (this is only called right after a registration).
     """
     if code not in (0, 1):
         raise StepError(f"promote stopped with exit code {code}")
@@ -138,6 +139,13 @@ def promotion_outcome(
     failed = [str(item) for item in decision.get("failed", [])]
     if failed and failed[0] == "error":
         raise StepError("promote failed: " + " ".join(failed[1:]))
+    if failed and failed[0] in ("no_challenger", "already_champion"):
+        # Only called after `registry` registered a challenger: a vanished
+        # one means an earlier attempt may have moved @champion already.
+        raise StepError(
+            f"promote answered {failed[0]} right after registration:"
+            " check the registry (@champion may have moved)"
+        )
     promoted = bool(decision.get("promote"))
     if promoted != (code == 0):
         raise StepError(f"promote exit code {code} and decision {promoted} disagree")
