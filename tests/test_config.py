@@ -333,3 +333,15 @@ def test_monitoring_needs_a_key_feature(tmp_path: Path) -> None:
     path = write_params(tmp_path, {"monitoring": {"key_features": []}})
     with pytest.raises(ValidationError, match=r"key_features\n.*at least 1 item"):
         load_params(path)
+
+
+def test_production_pool_keys_are_loaded() -> None:
+    data = load_params(PARAMS_FILE).data
+    assert data.production_batches == 3
+    assert data.production_batch_size == 10_000
+
+
+@pytest.mark.parametrize("key", ["production_batches", "production_batch_size"])
+def test_production_pool_sizes_must_be_positive(tmp_path: Path, key: str) -> None:
+    path = write_params(tmp_path, {"data": {key: 0}})
+    assert_field_rejected(path, key)

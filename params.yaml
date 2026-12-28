@@ -13,6 +13,10 @@ data:
   missing_threshold: 0.6    # drop columns with more than 60% missing values
   ci_sample_size: 5000      # committed fixture used by CI and CML
   holdout_size: 20000       # labelled rows outside the sample: promotion batch
+  # Production pool: labelled raw rows outside the sample AND the hold-out,
+  # cut into batches of future traffic for the retraining loop (data/production/).
+  production_batches: 3
+  production_batch_size: 10000
 
 id_col: SK_ID_CURR          # identifier, never a feature
 target: TARGET              # 1 = payment difficulties (~8% positives)
