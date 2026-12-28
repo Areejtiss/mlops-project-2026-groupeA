@@ -37,7 +37,7 @@ REFRESHED_DIR = Path("data/refreshed")
 NAME_MD5_CHARS = 12
 
 
-def _md5(path: Path) -> str:
+def file_md5(path: Path) -> str:
     """md5 of a file's bytes (same as crediscore.models.train.file_md5)."""
     return hashlib.md5(path.read_bytes()).hexdigest()
 
@@ -126,7 +126,7 @@ def write_refreshed(df: pd.DataFrame, directory: Path) -> Path:
     tmp = Path(tmp_name)
     try:
         df.to_parquet(tmp, index=False)
-        final = directory / f"train_{_md5(tmp)[:NAME_MD5_CHARS]}.parquet"
+        final = directory / f"train_{file_md5(tmp)[:NAME_MD5_CHARS]}.parquet"
         if final.exists():
             tmp.unlink()
         else:
@@ -140,6 +140,6 @@ def write_refreshed(df: pd.DataFrame, directory: Path) -> Path:
 def find_training_file(md5: str, candidates: Iterable[Path]) -> Path | None:
     """The first candidate file whose md5 is ``md5``, None if there is none."""
     for path in candidates:
-        if path.is_file() and _md5(path) == md5:
+        if path.is_file() and file_md5(path) == md5:
             return path
     return None
