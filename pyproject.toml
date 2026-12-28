@@ -30,6 +30,7 @@ dependencies = [
     "evidently (==0.7.23)",
     "fastapi (>=0.165.0,<0.166.0)",
     "uvicorn[standard] (>=0.54.0,<0.55.0)",
+    "prefect (>=3.1,<4)",
 ]
 
 [tool.poetry]
