@@ -104,6 +104,8 @@ def rake_probabilities(
         ValueError: If a group needed by a target is empty, or if the empty
             cells make the two targets impossible to reach together.
     """
+    young = np.asarray(young, dtype=bool)
+    thin = np.asarray(thin, dtype=bool)
     if not young.any() or young.all():
         raise ValueError("no applicant under the age limit, or no older one")
     if not thin.any() or thin.all():
@@ -231,8 +233,9 @@ class DriftSimulator:
         cfg = self.config.inclusion_campaign
         rng = self._rng(seed)
 
-        young = (df[AGE_COL] < cfg.young_max_age).to_numpy()
-        thin = (df[THIN_FILE_COL] == 1).to_numpy()
+        # Missing age or flag counts as "not young" / "not thin" (NA-safe).
+        young = (df[AGE_COL] < cfg.young_max_age).to_numpy(dtype=bool, na_value=False)
+        thin = (df[THIN_FILE_COL] == 1).to_numpy(dtype=bool, na_value=False)
         try:
             probs = rake_probabilities(
                 young, thin, cfg.young_share, cfg.resample_thin_file_share
@@ -275,8 +278,9 @@ class DriftSimulator:
             A copy of ``df`` with some labels of the group set to 1.
 
         Raises:
-            ValueError: If the target or NAME_INCOME_TYPE is missing, or if the
-                group has no row in the batch.
+            ValueError: If the target or NAME_INCOME_TYPE is missing, if the
+                group has no row in the batch, or if no label would change
+                (no good payer, or too few for ``flip_share`` to round to 1).
         """
         _require(df, [target, INCOME_TYPE_COL], "concept_drift")
         cfg = self.config.concept_drift
@@ -284,12 +288,18 @@ class DriftSimulator:
         if not group.any():
             raise ValueError(f"no '{cfg.income_type}' applicant in the batch")
 
-        good = df.index[group & (df[target] == 0)]
-        flipped = self._rng(seed).choice(
-            good, size=round(cfg.flip_share * len(good)), replace=False
-        )
+        # Positions, not index labels: a duplicated label must not flip
+        # rows outside the group.
+        good = np.flatnonzero((group & (df[target] == 0)).to_numpy())
+        size = round(cfg.flip_share * len(good))
+        if size == 0:
+            raise ValueError(
+                f"no label to flip: {len(good)} good payer(s) in '{cfg.income_type}'"
+                f", flip_share {cfg.flip_share}"
+            )
+        flipped = self._rng(seed).choice(good, size=size, replace=False)
         out = df.copy()
-        out.loc[flipped, target] = 1
+        out[target] = out[target].mask(np.isin(np.arange(len(out)), flipped), 1)
         return out
 
 
@@ -308,7 +318,11 @@ def simulate(
 
 
 def summary(
-    scenario: str, before: pd.DataFrame, after: pd.DataFrame, target: str
+    scenario: str,
+    before: pd.DataFrame,
+    after: pd.DataFrame,
+    target: str,
+    config: DriftConfig,
 ) -> list[str]:
     """Human-readable before/after lines printed by the CLI."""
     if scenario == "economic_crisis":
@@ -318,9 +332,11 @@ def summary(
             for c in cols
         ]
     if scenario == "inclusion_campaign":
+        age = config.inclusion_campaign.young_max_age
+        label = f"share under {age:g}"
         lines = [
-            f"  {'share under 30':<26} {(before[AGE_COL] < 30).mean():.3f} -> "
-            f"{(after[AGE_COL] < 30).mean():.3f}",
+            f"  {label:<26} {(before[AGE_COL] < age).mean():.3f} -> "
+            f"{(after[AGE_COL] < age).mean():.3f}",
             f"  {'thin-file share':<26} {before[THIN_FILE_COL].mean():.3f} -> "
             f"{after[THIN_FILE_COL].mean():.3f}",
         ]
@@ -354,7 +370,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     drifted.to_parquet(out_path, index=False)
     print(f"Wrote {out_path}: {len(drifted):,} rows ({args.scenario} on {source})")
-    for line in summary(args.scenario, batch, drifted, params.target):
+    for line in summary(args.scenario, batch, drifted, params.target, params.drift):
         print(line)
 
 
