@@ -1,5 +1,7 @@
 """Tests for the side effects of the flows: subprocesses and MLflow lookups."""
 
+import io
+import os
 import sys
 from pathlib import Path
 
@@ -16,6 +18,7 @@ from crediscore.flows.runner import (
     log_refreshed_file,
     model_version_hash,
     run_module,
+    tolerant_stdout,
 )
 from crediscore.flows.steps import MODEL_NAME, StepError
 
@@ -103,16 +106,31 @@ def test_refreshed_file_round_trips_through_mlflow(
     assert download_refreshed_file("0" * 32, tmp_path / "restored") is None
 
 
-def test_logging_a_refreshed_file_does_not_use_the_fluent_api(
-    tracking: MlflowClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_cp1252_stdout_accepts_mlflows_emoji(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # mlflow.start_run/end_run print "🏃 View run ..." for an http server,
-    # which crashes on a Windows console or a redirected cp1252 stdout.
-    def forbidden(*args: object, **kwargs: object) -> None:
-        raise AssertionError("fluent MLflow API used")
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+    with pytest.raises(UnicodeEncodeError):
+        print("\U0001f3c3 View run")
+    tolerant_stdout()
+    print("\U0001f3c3 View run")
+    sys.stdout.flush()
+    assert raw.getvalue().endswith(b"? View run" + os.linesep.encode())
 
-    monkeypatch.setattr(mlflow, "start_run", forbidden)
-    monkeypatch.setattr(mlflow, "end_run", forbidden)
+
+def test_tolerant_stdout_leaves_other_streams_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buffer = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", buffer)
+    tolerant_stdout()
+    assert sys.stdout is buffer
+
+
+def test_a_refreshed_run_is_finished_named_and_tagged(
+    tracking: MlflowClient, tmp_path: Path
+) -> None:
     path = tmp_path / "train_y.parquet"
     pd.DataFrame({"a": [4, 5]}).to_parquet(path)
     md5 = file_md5(path)

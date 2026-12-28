@@ -9,6 +9,7 @@ In code:
     log_refreshed_file(path, md5); download_refreshed_file(md5, REFRESHED_DIR)
 """
 
+import io
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -73,12 +74,20 @@ def model_version_hash(alias: str) -> str | None:
     return str(tag)
 
 
-def log_refreshed_file(path: Path, md5: str) -> None:
-    """Keep a refreshed training file in MLflow, findable by its md5.
+def tolerant_stdout() -> None:
+    """Never crash on a character stdout cannot encode.
 
-    Uses the client API: the fluent ``mlflow.start_run`` prints an emoji
-    ("View run ...") that crashes on a cp1252 stdout (Windows worker, log file).
+    MLflow writes "\U0001f3c3 View run ..." when a run ends (http server);
+    on Windows a redirected stdout (Prefect worker, log file) is cp1252 and
+    the write raises UnicodeEncodeError. Same guard as crediscore.models.train.
     """
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")
+
+
+def log_refreshed_file(path: Path, md5: str) -> None:
+    """Keep a refreshed training file in MLflow, findable by its md5."""
+    tolerant_stdout()
     client = MlflowClient()
     experiment = client.get_experiment_by_name(DATA_EXPERIMENT)
     experiment_id = (
