@@ -12,12 +12,14 @@ from crediscore.monitoring.simulator import (
     CREDIT_COLS,
     ECONOMIC_CRISIS_COLS,
     EMPLOYMENT_COLS,
+    INCLUSION_COLS,
     INCOME_COLS,
     SCENARIOS,
     DriftSimulator,
     default_output,
     main,
     rake_probabilities,
+    summary,
 )
 
 PARAMS_FILE = Path(__file__).resolve().parents[1] / "params.yaml"
@@ -395,3 +397,136 @@ def test_cli_default_output_is_named_after_the_scenario() -> None:
 def test_cli_rejects_an_unknown_scenario(tmp_path: Path) -> None:
     with pytest.raises(SystemExit):
         main(["--scenario", "alien_invasion", "--input", str(FIXTURE)])
+
+
+# --- review fixes (adversarial review of lot A) ------------------------------
+
+
+def test_concept_drift_flips_only_the_group_with_a_duplicated_index(
+    config: DriftConfig, batch: pd.DataFrame
+) -> None:
+    doubled = batch.set_axis(np.arange(len(batch)) // 2)  # every label twice
+    out = DriftSimulator(config).concept_drift(doubled, target="TARGET")
+    group = (doubled[GROUP] == config.concept_drift.income_type).to_numpy()
+    changed = out["TARGET"].to_numpy() != doubled["TARGET"].to_numpy()
+    assert changed.any()
+    assert group[changed].all()
+    good = int((group & (doubled["TARGET"].to_numpy() == 0)).sum())
+    assert changed.sum() == round(config.concept_drift.flip_share * good)
+
+
+def test_concept_drift_that_would_flip_nothing_is_rejected(
+    config: DriftConfig, batch: pd.DataFrame
+) -> None:
+    group = batch[GROUP] == config.concept_drift.income_type
+    only_defaults = batch[~group | (batch["TARGET"] == 1)]
+    with pytest.raises(ValueError, match="no label to flip"):
+        DriftSimulator(config).concept_drift(only_defaults, target="TARGET")
+    few = batch[~group | batch.index.isin(batch.index[group][:3])]
+    with pytest.raises(ValueError, match="no label to flip"):
+        DriftSimulator(config).concept_drift(few, target="TARGET")
+
+
+def test_injection_hits_every_external_score(
+    config: DriftConfig, batch: pd.DataFrame
+) -> None:
+    # Same seed, same resampled rows: only the injection differs.
+    no_injection = with_inclusion(config, ext_source_missing_rate=0.0)
+    before = no_injection.inclusion_campaign(batch)
+    after = DriftSimulator(config).inclusion_campaign(batch)
+    rate = config.inclusion_campaign.ext_source_missing_rate
+    for col in EXT_COLS:
+        present = before[col].notna()
+        removed = after.loc[present, col].isna().mean()
+        assert removed == pytest.approx(rate, abs=0.03), col
+
+
+def test_inclusion_keeps_the_flag_dtypes_and_a_fresh_index(
+    batch: pd.DataFrame, included: pd.DataFrame
+) -> None:
+    for col in INCLUSION_CHANGED:
+        assert included[col].dtype == batch[col].dtype, col
+    assert included.index.equals(pd.RangeIndex(len(batch)))
+
+
+def test_ext_source_flags_are_integers() -> None:
+    ext = pd.DataFrame({c: [0.5, np.nan] for c in EXT_COLS})
+    count, thin = ext_source_flags(ext, pd.Series([1.0, np.nan]))
+    assert count.dtype.kind == "i" and thin.dtype.kind == "i"
+
+
+@pytest.mark.parametrize("col", INCLUSION_COLS)
+def test_inclusion_needs_each_of_its_columns(
+    config: DriftConfig, batch: pd.DataFrame, col: str
+) -> None:
+    with pytest.raises(ValueError, match=col):
+        DriftSimulator(config).inclusion_campaign(batch.drop(columns=[col]))
+
+
+def test_inclusion_with_only_young_applicants_is_rejected(
+    config: DriftConfig, batch: pd.DataFrame
+) -> None:
+    young = batch[batch["AGE_YEARS"] < 30]
+    with pytest.raises(ValueError, match="no applicant under"):
+        DriftSimulator(config).inclusion_campaign(young)
+
+
+def test_inclusion_accepts_nullable_flags(
+    config: DriftConfig, batch: pd.DataFrame
+) -> None:
+    nullable = batch.astype({"AGE_YEARS": "Float64", "IS_THIN_FILE": "Int8"})
+    nullable.loc[nullable.index[:5], ["AGE_YEARS", "IS_THIN_FILE"]] = pd.NA
+    out = DriftSimulator(config).inclusion_campaign(nullable)
+    assert len(out) == len(batch)
+
+
+def test_raking_reaches_the_tolerance_on_an_unbalanced_table() -> None:
+    young = np.array([True] * 3 + [False] * 997)
+    thin = np.array([True] * 2 + [False] + [True] * 100 + [False] * 897)
+    probs = rake_probabilities(young, thin, young_share=0.4, thin_share=0.7)
+    assert abs(probs[young].sum() - 0.4) < 1e-9
+    assert abs(probs[thin].sum() - 0.7) < 1e-9
+
+
+def test_raking_reads_integer_flags_as_booleans() -> None:
+    young = np.array([1, 1, 0, 0, 0, 0])
+    thin = np.array([1, 0, 1, 0, 1, 0])
+    probs = rake_probabilities(young, thin, young_share=0.5, thin_share=0.5)
+    assert (probs >= 0).all()
+    assert probs[young == 1].sum() == pytest.approx(0.5)
+
+
+def test_flip_share_of_one_is_allowed(config: DriftConfig, batch: pd.DataFrame) -> None:
+    concept = config.concept_drift.model_copy(update={"flip_share": 1.0})
+    sim = DriftSimulator(config.model_copy(update={"concept_drift": concept}))
+    out = sim.concept_drift(batch, target="TARGET")
+    group = batch[GROUP] == concept.income_type
+    assert (out.loc[group, "TARGET"] == 1).all()
+
+
+def test_cli_inclusion_raises_the_young_share(tmp_path: Path) -> None:
+    out = tmp_path / "inclusion.parquet"
+    main(
+        [
+            "--scenario",
+            "inclusion_campaign",
+            "--input",
+            str(FIXTURE),
+            "--output",
+            str(out),
+        ]
+    )
+    assert (
+        young_share(pd.read_parquet(out), 30)
+        > young_share(pd.read_parquet(FIXTURE), 30) + 0.1
+    )
+
+
+def test_summary_uses_the_configured_age_limit(
+    config: DriftConfig, batch: pd.DataFrame, included: pd.DataFrame
+) -> None:
+    lines = summary("inclusion_campaign", batch, included, "TARGET", config)
+    young_line = next(line for line in lines if "share under" in line)
+    assert f"under {config.inclusion_campaign.young_max_age:g}" in young_line
+    expected = young_share(included, config.inclusion_campaign.young_max_age)
+    assert young_line.rstrip().endswith(f"{expected:.3f}")
