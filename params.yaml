@@ -113,14 +113,15 @@ drift:
     noise_std: 0.05         # relative gaussian noise on the shifted columns
   # Inclusion campaign: more young and thin-file applicants (data drift).
   inclusion_campaign:
-    young_share: 0.5              # share of applicants under young_max_age
+    young_share: 0.3              # share of applicants under young_max_age (14.9% today)
     young_max_age: 30
-    thin_file_share: 0.6          # share of thin-file applicants (39.6% today)
-    ext_source_missing_rate: 0.3  # extra share of EXT_SOURCE values set missing
+    resample_thin_file_share: 0.6 # thin-file share after resampling, before the
+                                  # missing values are injected (39.4% today)
+    ext_source_missing_rate: 0.1  # extra share of EXT_SOURCE values set missing
   # Concept drift: one group defaults more, the features do not move.
   concept_drift:
     income_type: Commercial associate  # NAME_INCOME_TYPE group hit by the shock
-    flip_share: 0.3                    # share of its good payers relabelled 1
+    flip_share: 0.1                    # share of its good payers relabelled 1
 
 # Drift DETECTION (monitoring/drift.py, Achraf): alert thresholds of the drift
 # report (contract 4). Separate from `drift:` above, which configures the simulator.

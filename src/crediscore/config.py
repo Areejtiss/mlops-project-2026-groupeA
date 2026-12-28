@@ -124,7 +124,7 @@ class InclusionCampaignConfig(StrictModel):
 
     young_share: float = Field(gt=0, lt=1)
     young_max_age: float = Field(ge=18)
-    thin_file_share: float = Field(gt=0, lt=1)
+    resample_thin_file_share: float = Field(gt=0, lt=1)
     ext_source_missing_rate: float = Field(ge=0, lt=1)
 
 

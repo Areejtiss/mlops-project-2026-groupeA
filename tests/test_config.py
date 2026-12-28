@@ -175,12 +175,12 @@ def test_negative_drift_factor_is_rejected(tmp_path: Path) -> None:
 
 
 INCLUSION = {
-    "young_share": 0.5,
+    "young_share": 0.3,
     "young_max_age": 30,
-    "thin_file_share": 0.6,
-    "ext_source_missing_rate": 0.3,
+    "resample_thin_file_share": 0.6,
+    "ext_source_missing_rate": 0.1,
 }
-CONCEPT = {"income_type": "Commercial associate", "flip_share": 0.3}
+CONCEPT = {"income_type": "Commercial associate", "flip_share": 0.1}
 
 
 def assert_field_rejected(path: Path, key: str) -> None:
@@ -204,8 +204,8 @@ def test_scenario_params_are_loaded() -> None:
     [
         ("young_share", 0),
         ("young_share", 1),
-        ("thin_file_share", 0),
-        ("thin_file_share", 1),
+        ("resample_thin_file_share", 0),
+        ("resample_thin_file_share", 1),
         ("ext_source_missing_rate", -0.1),
         ("ext_source_missing_rate", 1),
         ("young_max_age", 17),
