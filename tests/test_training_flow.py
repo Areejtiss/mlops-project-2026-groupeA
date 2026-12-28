@@ -250,7 +250,7 @@ def test_a_batch_that_leaks_test_rows_is_refused(
 ) -> None:
     leaked = pd.read_parquet("data/processed/test.parquet")
     leaked.to_parquet(tmp_path / "leaked.parquet", index=False)
-    with pytest.raises(ValueError, match="leaked.parquet.*would leak"):
+    with pytest.raises(tf.InvalidBatchError, match="leaked.parquet.*would leak"):
         run(new_batches=["leaked.parquet"])
     assert TRAIN not in fake.modules()
     assert not Path("data/refreshed").exists()

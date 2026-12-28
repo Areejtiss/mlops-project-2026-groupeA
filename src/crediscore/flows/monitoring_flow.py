@@ -45,7 +45,7 @@ from crediscore.flows.steps import (
     pick_new_batch,
     read_alert,
 )
-from crediscore.flows.training_flow import training_flow
+from crediscore.flows.training_flow import InvalidBatchError, training_flow
 
 Trigger = Literal["deployment", "subflow", "none"]
 
@@ -117,7 +117,7 @@ def trigger_training(mode: Trigger, new_batches: list[str], params_file: str) ->
             result = training_flow(
                 new_batches=new_batches, sync=False, params_file=params_file
             )
-        except ValueError as err:
+        except InvalidBatchError as err:
             # validate_batch refused the batch (e.g. repeated ids): checking
             # it again every morning would fail the same way.
             get_run_logger().warning("training refused the batch: %s", err)

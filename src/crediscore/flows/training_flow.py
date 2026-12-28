@@ -63,6 +63,10 @@ TEST_FILE = "test.parquet"
 PROMOTION_DIR = Path("reports/promotion")  # one fresh decision file per call
 
 
+class InvalidBatchError(ValueError):
+    """A new batch cannot become training data (it will never be accepted)."""
+
+
 @dataclass(frozen=True)
 class TrainingResult:
     """Outcome of one run of the training flow."""
@@ -114,7 +118,7 @@ def build_training_file(
         ``base`` itself without new batches, else the refreshed file.
 
     Raises:
-        ValueError: If a batch is invalid (nothing is written then).
+        InvalidBatchError: If a batch is invalid (nothing is written then).
     """
     if not new_batches:
         return base
@@ -128,7 +132,7 @@ def build_training_file(
         try:
             validate_batch(batch, params, forbidden)
         except ValueError as err:
-            raise ValueError(f"{path}: {err}") from err
+            raise InvalidBatchError(f"{path}: {err}") from err
     refreshed_df = refresh_training_data(pd.read_parquet(base), batches, params)
     return write_refreshed(refreshed_df, refreshed)
 

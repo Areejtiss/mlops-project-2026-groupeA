@@ -13,7 +13,7 @@ from crediscore.data.refresh import file_md5
 from crediscore.flows import monitoring_flow as mf
 from crediscore.flows import runner
 from crediscore.flows.steps import CHAMPION_URI, StepError
-from crediscore.flows.training_flow import TrainingResult
+from crediscore.flows.training_flow import InvalidBatchError, TrainingResult
 
 ROOT = Path(__file__).resolve().parents[1]
 PARAMS = str(ROOT / "params.yaml")
@@ -263,7 +263,7 @@ def test_a_batch_refused_by_training_is_marked_and_not_retried(
     fake: Fake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refusing_flow(**kwargs: Any) -> TrainingResult:
-        raise ValueError("b.parquet: invalid training batch: 3 repeated client id(s)")
+        raise InvalidBatchError("b.parquet: invalid training batch: 3 repeated ids")
 
     monkeypatch.setattr(mf, "training_flow", refusing_flow)
     batch = incoming("b.parquet", b"b", 1_000)
@@ -277,3 +277,18 @@ def test_the_params_file_is_passed_to_the_training_flow(fake: Fake) -> None:
     run(current="b.parquet")
     assert fake.subflows[0]["params_file"] == PARAMS
     assert fake.deployments[0][1]["params_file"] == PARAMS
+
+
+def test_other_training_errors_fail_and_keep_the_batch(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A corrupt promote decision is a ValueError too (JSONDecodeError): it
+    # must fail the run, not consume a good batch as "invalid".
+    def broken_flow(**kwargs: Any) -> TrainingResult:
+        raise json.JSONDecodeError("Expecting value", "", 0)
+
+    monkeypatch.setattr(mf, "training_flow", broken_flow)
+    batch = incoming("b.parquet", b"b", 1_000)
+    with pytest.raises(json.JSONDecodeError):
+        run(trigger="subflow")
+    assert file_md5(batch) not in mf.read_processed(mf.PROCESSED_FILE)
