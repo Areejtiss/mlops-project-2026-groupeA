@@ -93,8 +93,8 @@ crediscore-training (déclenché, 1 exécution à la fois)
 
 ## 4. Vérification réelle de la boucle (28/12/2026) [R]
 
-MLflow jetable (sqlite, port 5341), données réelles, flows lancés en local
-(`--trigger subflow`).
+MLflow jetable (sqlite, port 5341), données réelles ; lignes 1 à 5 en local
+(`--trigger subflow`), ligne 6 avec serveur et worker Prefect.
 
 | # | Action | Résultat |
 |---|---|---|
@@ -103,6 +103,7 @@ MLflow jetable (sqlite, port 5341), données réelles, flows lancés en local
 | 3 | Lot de production 1 + concept drift | alerte (`auc_drop` 0,041) ; v2 sur 90 000 lignes ; AUC 0,7598 vs 0,7591 mais coût 0,3287 vs 0,3141 → **`kept_champion`** (refus : `cost`) — l'issue attendue par le plan |
 | 4 | Relance sans nouveau lot | `no_new_batch` |
 | 5 | Lot de production 2 + crise | alerte (drift_share 0,195) ; v3 sur 80 000 + 10 000 lignes ; AUC 0,7614, coût 0,3098 < 0,3141 → **`promoted`**, `@champion` = v3 |
+| 6 | Mode production : serveur Prefect, work pool, `prefect deploy --all`, worker ; lot 3 + concept drift, run du déploiement `crediscore-monitoring` | alerte → `run_deployment` → run `crediscore-training` exécuté par le worker → v4 refusée (`auc`, `cost`) → **`kept_champion`** ; les runs planifiés à 6 h apparaissent dans l'UI |
 
 Points vérifiés au passage : v3 est partie des données de v1 (80 000 lignes)
 et non de celles de v2 refusée ; le lot 1 n'a été marqué traité qu'après une
