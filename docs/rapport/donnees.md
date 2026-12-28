@@ -123,4 +123,8 @@ sortie tolérante (`errors="replace"`), comme `train.py` d'Achraf. Test dédié.
 - `black`, `flake8`, `mypy --strict` verts sur `src/`.
 - Relectures adversariales sur copie isolée, avec mutation (lot A :
   50 mutants, les survivants ont donné des tests ajoutés et un bug corrigé :
-  bascule d'étiquettes hors du groupe quand l'index est dupliqué).
+  bascule d'étiquettes hors du groupe quand l'index est dupliqué ; lot B :
+  64 mutants, 57 tués, deux bugs moyens corrigés — une promotion relancée
+  qui aurait masqué un déplacement de `@champion`, et un lot invalide qui
+  faisait échouer la surveillance chaque matin) [Plan, Révision 4].
+- Suite complète : 774 tests verts ; couverture des nouveaux modules 96 %.
