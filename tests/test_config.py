@@ -174,6 +174,62 @@ def test_negative_drift_factor_is_rejected(tmp_path: Path) -> None:
         load_params(path)
 
 
+INCLUSION = {
+    "young_share": 0.5,
+    "young_max_age": 30,
+    "thin_file_share": 0.6,
+    "ext_source_missing_rate": 0.3,
+}
+CONCEPT = {"income_type": "Commercial associate", "flip_share": 0.3}
+
+
+def assert_field_rejected(path: Path, key: str) -> None:
+    """The error must point at the field itself, not at an unknown section."""
+    with pytest.raises(ValidationError) as exc:
+        load_params(path)
+    locations = [error["loc"] for error in exc.value.errors()]
+    assert any(loc[-1] == key for loc in locations), locations
+
+
+def test_scenario_params_are_loaded() -> None:
+    drift = load_params(PARAMS_FILE).drift
+    assert 0 < drift.inclusion_campaign.young_share < 1
+    assert drift.inclusion_campaign.young_max_age == 30
+    assert drift.concept_drift.income_type == "Commercial associate"
+    assert 0 < drift.concept_drift.flip_share <= 1
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("young_share", 0),
+        ("young_share", 1),
+        ("thin_file_share", 0),
+        ("thin_file_share", 1),
+        ("ext_source_missing_rate", -0.1),
+        ("ext_source_missing_rate", 1),
+        ("young_max_age", 17),
+    ],
+)
+def test_invalid_inclusion_param_is_rejected(
+    tmp_path: Path, key: str, value: float
+) -> None:
+    inclusion = {**INCLUSION, key: value}
+    path = write_params(tmp_path, {"drift": {"inclusion_campaign": inclusion}})
+    assert_field_rejected(path, key)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"), [("flip_share", 0), ("flip_share", 1.1), ("income_type", "")]
+)
+def test_invalid_concept_drift_param_is_rejected(
+    tmp_path: Path, key: str, value: Any
+) -> None:
+    concept = {**CONCEPT, key: value}
+    path = write_params(tmp_path, {"drift": {"concept_drift": concept}})
+    assert_field_rejected(path, key)
+
+
 def test_promotion_keys_are_loaded() -> None:
     promotion = load_params(PARAMS_FILE).promotion
     assert promotion.max_gender_gap_pts == 10
