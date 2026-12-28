@@ -74,6 +74,32 @@ stages:
     outs:
       - data/processed/holdout.parquet
 
+  # Production pool (Areej): labelled raw rows outside the sample AND the
+  # hold-out, cut into batches of future traffic for the retraining loop.
+  production:
+    cmd: python -m crediscore.data.production
+    deps:
+      - src/crediscore/data/production.py
+      - src/crediscore/data/featurize.py
+      - src/crediscore/data/sampling.py
+      - src/crediscore/data/schema.py
+      - data/raw/application_train.csv
+      - data/processed/features.parquet
+      - data/processed/holdout.parquet
+    params:
+      - data.raw_path
+      - data.processed_dir
+      - data.random_state
+      - data.missing_threshold
+      - data.production_batches
+      - data.production_batch_size
+      - id_col
+      - target
+      - sensitive_cols
+      - features
+    outs:
+      - data/production
+
   split:
     cmd: python -m crediscore.data.split
     deps:
