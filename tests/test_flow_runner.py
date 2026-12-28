@@ -158,3 +158,13 @@ def test_a_failed_refresh_run_does_not_hide_the_good_one(
     tracking.set_terminated(broken.info.run_id, status="FAILED")
     got = download_refreshed_file(md5, tmp_path / "restored")
     assert got is not None and file_md5(got) == md5
+
+
+def test_a_downloaded_file_with_another_md5_is_an_error(
+    tracking: MlflowClient, tmp_path: Path
+) -> None:
+    path = tmp_path / "train_w.parquet"
+    pd.DataFrame({"a": [9]}).to_parquet(path)
+    log_refreshed_file(path, "0" * 32)  # tag that does not match the bytes
+    with pytest.raises(StepError, match="md5 is not"):
+        download_refreshed_file("0" * 32, tmp_path / "restored")
