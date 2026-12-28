@@ -15,7 +15,7 @@ src/crediscore/
   explain/         # SHAP
   fairness/        # audit d'équité
   monitoring/      # simulateur de dérive, drift, métriques
-  flows/           # flows Prefect
+  flows/           # flows Prefect (training_flow, monitoring_flow, demo)
   api/             # FastAPI
 tests/             # pytest (tests/fixtures/ : échantillon CI)
 data/raw/          # données brutes, versionnées par DVC (fichiers .dvc dans Git)
@@ -114,7 +114,7 @@ poetry run dvc repro    # ne relance que les étapes dont une entrée a changé
 poetry run dvc push     # après une modification : envoie les nouvelles sorties dans MinIO
 ```
 
-Le pipeline (`dvc.yaml`) enchaîne quatre étapes :
+Étapes de données du pipeline (`dvc.yaml`) :
 
 | Étape | Rôle | Sortie |
 |---|---|---|
@@ -122,6 +122,9 @@ Le pipeline (`dvc.yaml`) enchaîne quatre étapes :
 | `featurize` | Échantillon stratifié de 100 000 lignes, suppression des colonnes > 60 % manquantes, `DAYS_EMPLOYED = 365243` → NaN + `DAYS_EMPLOYED_ANOM`, 8 features dérivées. | `data/processed/features.parquet` |
 | `split` | Train/test stratifié 80/20, sans client commun, et fixture CI de 5 000 lignes. | `train.parquet`, `test.parquet`, `tests/fixtures/ci_sample.parquet` (Git) |
 | `simulate_crisis` | Version « crise économique » du jeu de test (voir ci-dessous). | `data/simulated/economic_crisis.parquet` |
+| `simulate_inclusion` | Version « campagne d'inclusion » du jeu de test : plus de moins de 30 ans et de *thin files*. | `data/simulated/inclusion_campaign.parquet` |
+| `simulate_concept_drift` | Concept drift : 10 % des bons payeurs « Commercial associate » deviennent défaillants. | `data/simulated/concept_drift.parquet` |
+| `production` | 3 lots étiquetés de 10 000 lignes tirés **hors échantillon et hors hold-out** : les « nouvelles données » de la boucle de réentraînement. | `data/production/batch_<k>.parquet` |
 
 Chaque étape déclare les clés de `params.yaml` qu'elle lit : modifier `data.test_size` relance
 uniquement `split`. Les empreintes de toutes les entrées et sorties sont dans `dvc.lock` (commité).
@@ -160,6 +163,45 @@ avec `dvc pull`, comme dans la CI GitHub.
 > des fichiers, et des fins de ligne CRLF feraient voir à `dvc status` des étapes modifiées alors
 > qu'elles ne le sont pas. Si `dvc status` signale du code modifié sans raison après un `git pull`,
 > lancer `git add --renormalize .` puis vérifier que `git status` est propre.
+
+### 9. Boucle de réentraînement (Prefect)
+
+Deux flows Prefect (`src/crediscore/flows/`) enchaînent les commandes d'Achraf
+(`docs/handoff/boucle-reentrainement.md`) et lisent leurs codes de sortie. Ils n'écrivent jamais
+dans Git ni dans DVC.
+
+| Flow | Rôle | Statuts possibles |
+|---|---|---|
+| `crediscore-monitoring` (tous les jours à 6 h, Europe/Paris) | Sans `@champion` : lance l'amorçage. Sinon : prend le lot le plus récent **non traité** de `data/incoming/`, calcule la dérive contre le test avec le champion (`auc_drop`), et sur alerte déclenche l'entraînement avec ce lot. | `bootstrap_triggered`, `no_new_batch`, `no_alert`, `retraining_triggered` |
+| `crediscore-training` (déclenché) | `dvc pull` → validation bloquante du brut → validation bloquante des nouveaux lots → données du champion + lots, écrites sous leur md5 dans `data/refreshed/` et archivées dans MLflow (expérience `crediscore-data`) → garde md5 → `train` → `registry --select` (jamais relancé) → `promote`. | `skipped_same_data`, `bootstrap_pending`, `already_champion`, `promoted`, `kept_champion` |
+
+**Démo locale, sans serveur Prefect** (le flow d'entraînement tourne en sous-flow) :
+
+```bash
+$env:MLFLOW_TRACKING_URI = "http://127.0.0.1:5000"
+poetry run python -m crediscore.flows.monitoring_flow --trigger subflow             # amorçage : v1 @champion
+poetry run python -m crediscore.flows.monitoring_flow --trigger subflow `
+    --current data/simulated/economic_crisis.parquet --no-retrain-on-batch          # alerte, mêmes données : skipped_same_data
+poetry run python -m crediscore.flows.demo --batch 1 --scenario concept_drift      # dépose un lot dans data/incoming/
+poetry run python -m crediscore.flows.monitoring_flow --trigger subflow             # alerte auc_drop -> réentraînement -> promote
+```
+
+`--no-retrain-on-batch` est obligatoire pour un lot tiré du **test** (scénarios `data/simulated/`) :
+réentraîner dessus ferait fuiter le test. Les lots de `data/incoming/` viennent du réservoir de
+production. Un lot `inclusion_campaign` répète des identifiants : il est détecté, mais refusé comme
+donnée d'entraînement.
+
+**Avec serveur et worker** (planification réelle, `prefect.yaml`) :
+
+```bash
+poetry run prefect server start                                    # terminal 1, UI http://127.0.0.1:4200
+$env:PREFECT_API_URL = "http://127.0.0.1:4200/api"                 # terminaux 2 et 3
+poetry run prefect work-pool create crediscore-pool --type process
+$env:CREDISCORE_ROOT = (Get-Location).Path
+poetry run prefect deploy --all
+poetry run prefect worker start --pool crediscore-pool             # terminal 3 (avec MLFLOW_TRACKING_URI)
+poetry run prefect deployment run crediscore-monitoring/crediscore-monitoring
+```
 
 ## Dépannage
 
