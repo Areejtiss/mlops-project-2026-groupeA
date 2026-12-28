@@ -191,11 +191,12 @@ réentraîner dessus ferait fuiter le test. Les lots de `data/incoming/` viennen
 production. Un lot `inclusion_campaign` répète des identifiants : il est détecté, mais refusé comme
 donnée d'entraînement.
 
-**Avec serveur et worker** (planification réelle, `prefect.yaml`) :
+**Avec serveur et worker** (planification réelle, `prefect.yaml`, vérifié le 28/12) :
 
 ```bash
 poetry run prefect server start                                    # terminal 1, UI http://127.0.0.1:4200
 $env:PREFECT_API_URL = "http://127.0.0.1:4200/api"                 # terminaux 2 et 3
+$env:PYTHONIOENCODING = "utf-8"                                    # sinon la CLI Prefect plante à l'affichage (cp1252)
 poetry run prefect work-pool create crediscore-pool --type process
 $env:CREDISCORE_ROOT = (Get-Location).Path
 poetry run prefect deploy --all
