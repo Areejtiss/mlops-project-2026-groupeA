@@ -1,0 +1,44 @@
+# Prefect 3 deployments of the retraining loop (owner: Areej).
+#
+# One-time setup, from the repository root (README, section Prefect):
+#   poetry run prefect server start                       # UI on :4200
+#   poetry run prefect work-pool create crediscore-pool --type process
+#   $env:CREDISCORE_ROOT = (Get-Location).Path            # where the worker runs flows
+#   poetry run prefect deploy --all
+#   poetry run prefect worker start --pool crediscore-pool
+#
+# The worker needs the same environment as the CLI: MLFLOW_TRACKING_URI and the
+# DVC remote credentials (.env / .dvc/config.local), never written here.
+name: crediscore
+prefect-version: 3.1.0
+
+build: null
+push: null
+
+# Flows run in the repository checkout: they call `python -m crediscore...`,
+# read params.yaml and the DVC-tracked files by relative path.
+pull:
+  - prefect.deployments.steps.set_working_directory:
+      directory: "{{ $CREDISCORE_ROOT }}"
+
+deployments:
+  # Started by the monitoring flow on a drift alert (or by hand), never scheduled.
+  - name: crediscore-training
+    entrypoint: src/crediscore/flows/training_flow.py:training_flow
+    description: Refresh the training data, retrain, register @challenger, promote.
+    work_pool:
+      name: crediscore-pool
+    concurrency_limit: 1  # triggered runs queue up; the md5 guard makes repeats harmless
+    parameters: {}
+
+  - name: crediscore-monitoring
+    entrypoint: src/crediscore/flows/monitoring_flow.py:monitoring_flow
+    description: Daily drift check of the newest incoming batch; triggers retraining.
+    work_pool:
+      name: crediscore-pool
+    concurrency_limit: 1
+    parameters:
+      trigger: deployment
+    schedules:
+      - cron: "0 6 * * *"
+        timezone: Europe/Paris
