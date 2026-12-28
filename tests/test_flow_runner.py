@@ -141,3 +141,20 @@ def test_a_refreshed_run_is_finished_named_and_tagged(
     assert run.info.status == "FINISHED"
     assert run.info.run_name == "refresh"
     assert run.data.tags[HASH_TAG] == md5
+
+
+def test_a_failed_refresh_run_does_not_hide_the_good_one(
+    tracking: MlflowClient, tmp_path: Path
+) -> None:
+    path = tmp_path / "train_z.parquet"
+    pd.DataFrame({"a": [7, 8]}).to_parquet(path)
+    md5 = file_md5(path)
+    log_refreshed_file(path, md5)
+    experiment = tracking.get_experiment_by_name(DATA_EXPERIMENT)
+    assert experiment is not None
+    broken = tracking.create_run(
+        experiment.experiment_id, run_name="refresh", tags={HASH_TAG: md5}
+    )
+    tracking.set_terminated(broken.info.run_id, status="FAILED")
+    got = download_refreshed_file(md5, tmp_path / "restored")
+    assert got is not None and file_md5(got) == md5

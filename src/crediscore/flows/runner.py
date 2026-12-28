@@ -19,6 +19,7 @@ import mlflow
 from mlflow import MlflowClient
 from mlflow.exceptions import MlflowException
 
+from crediscore.data.refresh import file_md5
 from crediscore.flows.steps import MODEL_NAME, StepError
 
 DATA_EXPERIMENT = "crediscore-data"  # MLflow experiment of the refreshed files
@@ -108,14 +109,17 @@ def download_refreshed_file(md5: str, dest_dir: Path) -> Path | None:
     """Fetch the refreshed training file with this md5 from MLflow.
 
     Returns:
-        The downloaded file, None if no `refresh` run carries this md5.
+        The downloaded file, None if no finished `refresh` run carries this md5.
+
+    Raises:
+        StepError: If the downloaded file does not have this md5.
     """
     experiment = mlflow.get_experiment_by_name(DATA_EXPERIMENT)
     if experiment is None:
         return None
     runs = MlflowClient().search_runs(
         [experiment.experiment_id],
-        filter_string=f"tags.{HASH_TAG} = '{md5}'",
+        filter_string=f"tags.{HASH_TAG} = '{md5}' and attributes.status = 'FINISHED'",
         max_results=1,
     )
     if not runs:
@@ -128,4 +132,6 @@ def download_refreshed_file(md5: str, dest_dir: Path) -> Path | None:
     local = mlflow.artifacts.download_artifacts(
         run_id=run_id, artifact_path=artifacts[0].path, dst_path=str(dest_dir)
     )
+    if file_md5(Path(local)) != md5:
+        raise StepError(f"run {run_id} holds a file whose md5 is not {md5}")
     return Path(local)
