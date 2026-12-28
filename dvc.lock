@@ -194,30 +194,29 @@ stages:
     deps:
     - path: data/processed/test.parquet
       hash: md5
-      md5: caaefbf15f21adefbf16652131129de5
+      md5: 0b61ce3cb86b9dae5708e898d3835948
       size: 1465492
     - path: src/crediscore/data/featurize.py
       hash: md5
-      md5: b451b0801a46375de6ef6c655fa6fb3d
-      size: 5560
+      md5: 4ad167f44a1ac6c9efe46e12c0f7a6eb
+      size: 6738
     - path: src/crediscore/monitoring/simulator.py
       hash: md5
-      md5: 36c9de7a4105ddce3518372abd0db79a
-      size: 4460
+      md5: a344b670e1d1f815493b65ebadbc3b83
+      size: 14687
     params:
       params.yaml:
         data.processed_dir: data/processed
-        drift:
-          seed: 7
-          economic_crisis:
-            income_factor: 0.8
-            credit_factor: 1.25
-            employment_factor: 0.7
-            noise_std: 0.05
+        drift.economic_crisis:
+          income_factor: 0.8
+          credit_factor: 1.25
+          employment_factor: 0.7
+          noise_std: 0.05
+        drift.seed: 7
     outs:
     - path: data/simulated/economic_crisis.parquet
       hash: md5
-      md5: e5b6bbe040e2eb85975341abe3964465
+      md5: ff4223968c3b80ed6a4bb058a3ee3ece
       size: 2294504
   train:
     cmd: python -m crediscore.models.train --model lightgbm --model-params
@@ -531,3 +530,56 @@ stages:
       hash: md5
       md5: 8bc410e828b2db35adcdcd61366f0b55
       size: 1477905
+  simulate_inclusion:
+    cmd: python -m crediscore.monitoring.simulator --scenario inclusion_campaign
+    deps:
+    - path: data/processed/test.parquet
+      hash: md5
+      md5: 0b61ce3cb86b9dae5708e898d3835948
+      size: 1465492
+    - path: src/crediscore/data/featurize.py
+      hash: md5
+      md5: 4ad167f44a1ac6c9efe46e12c0f7a6eb
+      size: 6738
+    - path: src/crediscore/monitoring/simulator.py
+      hash: md5
+      md5: a344b670e1d1f815493b65ebadbc3b83
+      size: 14687
+    params:
+      params.yaml:
+        data.processed_dir: data/processed
+        drift.inclusion_campaign:
+          young_share: 0.3
+          young_max_age: 30
+          resample_thin_file_share: 0.6
+          ext_source_missing_rate: 0.1
+        drift.seed: 7
+    outs:
+    - path: data/simulated/inclusion_campaign.parquet
+      hash: md5
+      md5: 253706c389177c78b9b5c47e29393127
+      size: 1187077
+  simulate_concept_drift:
+    cmd: python -m crediscore.monitoring.simulator --scenario concept_drift
+    deps:
+    - path: data/processed/test.parquet
+      hash: md5
+      md5: 0b61ce3cb86b9dae5708e898d3835948
+      size: 1465492
+    - path: src/crediscore/monitoring/simulator.py
+      hash: md5
+      md5: a344b670e1d1f815493b65ebadbc3b83
+      size: 14687
+    params:
+      params.yaml:
+        data.processed_dir: data/processed
+        drift.concept_drift:
+          income_type: Commercial associate
+          flip_share: 0.1
+        drift.seed: 7
+        target: TARGET
+    outs:
+    - path: data/simulated/concept_drift.parquet
+      hash: md5
+      md5: 9e68a912e6cbe749e4dd5cf9cd0a3840
+      size: 1465956

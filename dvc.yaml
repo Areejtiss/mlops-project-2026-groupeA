@@ -164,9 +164,38 @@ stages:
       - data/processed/test.parquet
     params:
       - data.processed_dir
-      - drift
+      - drift.seed
+      - drift.economic_crisis
     outs:
       - data/simulated/economic_crisis.parquet
+
+  # The two other drift scenarios (SYNOPSIS 5), also on the test set: for drift
+  # DETECTION only, never training data (test rows would leak).
+  simulate_inclusion:
+    cmd: python -m crediscore.monitoring.simulator --scenario inclusion_campaign
+    deps:
+      - src/crediscore/monitoring/simulator.py
+      - src/crediscore/data/featurize.py   # ext_source_flags
+      - data/processed/test.parquet
+    params:
+      - data.processed_dir
+      - drift.seed
+      - drift.inclusion_campaign
+    outs:
+      - data/simulated/inclusion_campaign.parquet
+
+  simulate_concept_drift:
+    cmd: python -m crediscore.monitoring.simulator --scenario concept_drift
+    deps:
+      - src/crediscore/monitoring/simulator.py
+      - data/processed/test.parquet
+    params:
+      - data.processed_dir
+      - target
+      - drift.seed
+      - drift.concept_drift
+    outs:
+      - data/simulated/concept_drift.parquet
 
   # Drift report of the crisis batch against the test set (Achraf, contract 4).
   # The timestamped JSON/HTML pair lands next to latest.json, outside DVC.
