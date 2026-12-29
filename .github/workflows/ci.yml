@@ -1,9 +1,8 @@
-﻿
-name: CI
+﻿name: CI
 
 on:
   push:
-    branches: ["main", "dev", "feat/**"]
+    branches: ["main", "dev", "feat/**", "feature/**"]
   pull_request:
     branches: ["main", "dev"]
 
@@ -15,17 +14,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # Poetry must exist before setup-python: its `cache: poetry` calls it.
+      - name: Install Poetry
+        run: pipx install poetry
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: poetry
 
-      - name: Install Poetry
-        run: pip install poetry
-
       - name: Install dependencies
-        run: poetry install --with dev
+        run: |
+          poetry env use python
+          poetry install --with dev
 
       - name: Check formatting
         run: poetry run black --check src tests
@@ -37,4 +39,26 @@ jobs:
         run: poetry run mypy
 
       - name: Run tests with coverage
-        run: poetry run pytest --cov=crediscore --cov-report=term-missing
+        run: >-
+          poetry run pytest
+          --cov=crediscore
+          --cov-report=term-missing
+          --cov-report=xml
+          --cov-fail-under=75
+
+  docker:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # hashFiles is only evaluated after checkout, so the guard sits on the
+      # step: the job stays green until the Dockerfile lands (lot E2).
+      - name: Build the API image (no push)
+        if: hashFiles('Dockerfile') != ''
+        run: docker build -t crediscore-api .
+
+      - name: No Dockerfile yet
+        if: hashFiles('Dockerfile') == ''
+        run: echo "No Dockerfile in the repository, image build skipped."
