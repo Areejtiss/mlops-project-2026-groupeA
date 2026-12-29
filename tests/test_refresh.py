@@ -174,6 +174,8 @@ def test_find_training_file_by_md5(
     assert find_training_file(file_md5(b), candidates) == b
     assert find_training_file(file_md5(train), candidates) == train
     assert find_training_file("0" * 32, candidates) is None
+    # A missing candidate (train.parquet not pulled yet) is skipped.
+    assert find_training_file(file_md5(a), [tmp_path / "missing.parquet", a]) == a
 
 
 # --- review fixes (adversarial review of lot B) ----------------------------
