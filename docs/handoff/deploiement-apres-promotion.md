@@ -68,3 +68,56 @@ compatible : sans script, le flow s'arrête à la promotion.
 `CREDISCORE_ROOT` (racine du dépôt, utilisée par `prefect.yaml`). Si ton
 script a besoin d'autres variables (Docker, ports), dis-le-moi pour la
 section Prefect du README.
+
+## 5. Script
+
+Le script existe (lot E2) : `scripts/deploy_blue_green.py` est une enveloppe
+de `crediscore.deploy.blue_green` (logique testée dans
+`tests/test_deploy_blue_green.py`, sans Docker). La ligne de commande et les
+codes de sortie de la section 2 sont inchangés.
+
+**Prérequis.** `.env` doit exister à la racine (`cp .env.example .env`, puis
+les vrais identifiants) : `docker-compose.yml` utilise des variables `:?`
+(`MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`) et refuse de démarrer sans elles.
+Docker doit être accessible depuis le worker Prefect (`docker compose` dans le
+`PATH`).
+
+**Démarrage de la pile de service (une fois) :**
+
+```
+docker build -t crediscore-api .
+docker compose --profile serving up -d     # MinIO, MLflow, api-blue, api-green, nginx, prometheus, grafana
+```
+
+`docker compose up -d` sans profil ne démarre toujours que MinIO et MLflow.
+Au premier démarrage, Nginx sert **blue** (`deploy/nginx/start.sh` écrit
+`deploy/state/active.conf`).
+
+**Déploiement d'une version :**
+
+```
+python scripts/deploy_blue_green.py --version <n>            # délai de santé : 180 s
+python scripts/deploy_blue_green.py --version <n> --timeout 300
+```
+
+Étapes : la couleur inactive est recréée avec
+`CREDISCORE_MODEL_URI=models:/crediscore/<n>` ; le script sonde
+`http://localhost:<port de la couleur>/health` jusqu'à `model_version == <n>` ;
+il écrit `deploy/state/active.conf` (bloc `upstream crediscore_active`) puis
+`nginx -s reload` ; il vérifie à travers Nginx
+(`http://localhost:${API_PORT}/health`) ; il enregistre la couleur dans
+`deploy/state/active_color`.
+
+- Échec avant la bascule (recréation, santé, mauvaise version, délai
+  dépassé) : code 1, Nginx et `deploy/state/` intacts.
+- Échec après la bascule (reload ou vérification à travers Nginx) : l'ancien
+  `active.conf` est restauré, Nginx rechargé, code 1.
+- `deploy/state/` est ignoré par Git : rien de versionné n'est réécrit.
+
+**Variables lues par le script** (environnement, sinon `.env`, sinon défaut) :
+`API_PORT` (8080, Nginx), `API_BLUE_PORT` (8001), `API_GREEN_PORT` (8002).
+
+**URL :** API via Nginx `http://localhost:8080` (`/health`, `/predict`,
+`/docs`) ; Prometheus `http://localhost:9090` ; Grafana `http://localhost:3000`
+(identifiants `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`, tableau de bord
+« CrediScore API »).

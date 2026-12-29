@@ -1,0 +1,33 @@
+# Build context of the API image: only pyproject.toml, poetry.lock, README.md,
+# params.yaml and src/ are copied. Keep everything else out (size, secrets).
+.git
+.github
+.claude
+.venv
+venv
+.env
+.env.*
+!.env.example
+.dvc/config.local
+.dvc/cache
+.dvc/tmp
+data/
+models/
+mlruns/
+demo-mlflow/
+reports/
+notebooks/
+docs/
+tests/
+deploy/
+scripts/
+configs/
+**/__pycache__
+**/*.py[cod]
+.mypy_cache
+.pytest_cache
+.coverage
+htmlcov/
+dist/
+build/
+CLAUDE.local.md
