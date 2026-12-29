@@ -1,0 +1,10 @@
+# Loads every dashboard JSON from /var/lib/grafana/dashboards (lot E2, bonus).
+apiVersion: 1
+providers:
+  - name: crediscore
+    folder: CrediScore
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards
