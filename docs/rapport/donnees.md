@@ -128,5 +128,10 @@ sortie tolérante (`errors="replace"`), comme `train.py` d'Achraf. Test dédié.
   bascule d'étiquettes hors du groupe quand l'index est dupliqué ; lot B :
   64 mutants, 57 tués, deux bugs moyens corrigés — une promotion relancée
   qui aurait masqué un déplacement de `@champion`, et un lot invalide qui
-  faisait échouer la surveillance chaque matin) [Plan, Révision 4].
-- Suite complète : 774 tests verts ; couverture des nouveaux modules 96 %.
+  faisait échouer la surveillance chaque matin) [Plan, Révision 4] ;
+  seconde relecture du lot B : verdict « prêt », 53 mutants, 48 tués, un
+  défaut moyen corrigé — le fichier d'entraînement d'un champion d'amorçage
+  n'était pas archivé, un nouveau `train.parquet` aurait bloqué tout
+  réentraînement [Plan, Révision 5].
+- Suite complète : 798 tests verts ; couverture totale 96 % (flows 95 à
+  100 %, `refresh` 95 %, `production` 97 %, simulateur 99 %).
