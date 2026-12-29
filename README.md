@@ -1,5 +1,9 @@
 # CrediScore Inclusion
 
+[![CI](https://github.com/Areejtiss/mlops-project-2026-groupeA/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/Areejtiss/mlops-project-2026-groupeA/actions/workflows/ci.yml)
+![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)
+![Coverage ≥ 75 %](https://img.shields.io/badge/coverage-%E2%89%A575%25-brightgreen.svg)
+
 Plateforme MLOps de scoring de crédit explicable pour l'inclusion financière
 (dataset Home Credit Default Risk). Voir [SYNOPSIS.md](SYNOPSIS.md) pour le cadrage du projet.
 
@@ -14,16 +18,20 @@ src/crediscore/
   models/          # train, threshold, cost, evaluate, registry, promote
   explain/         # SHAP
   fairness/        # audit d'équité
-  monitoring/      # simulateur de dérive, drift, métriques
+  monitoring/      # simulateur de dérive, drift, métriques Prometheus
   flows/           # flows Prefect (training_flow, monitoring_flow, demo)
-  api/             # FastAPI
+  api/             # FastAPI : /predict, /predict/batch, /model-info, /metrics, page /ui
+  deploy/          # bascule Blue/Green (appelée par scripts/deploy_blue_green.py)
 tests/             # pytest (tests/fixtures/ : échantillon CI)
 data/raw/          # données brutes, versionnées par DVC (fichiers .dvc dans Git)
 data/processed/    # sorties du pipeline DVC (features, train, test)
 reports/           # validation.json (métriques DVC)
 dvc.yaml, dvc.lock # pipeline validate -> featurize -> split
 params.yaml        # paramètres du pipeline (contrat 1)
-docker-compose.yml # MinIO (remote DVC)
+docker-compose.yml # MinIO, MLflow ; profil serving : api-blue/green, nginx, prometheus, grafana
+Dockerfile         # image multi-stage de l'API
+deploy/            # configs nginx, prometheus, grafana ; deploy/state/ (ignoré par Git)
+docs/contracts/    # contrats entre membres (2 : modèle, 3 : /predict, 4 : dérive)
 ```
 
 ## Reproduire le projet
@@ -203,6 +211,51 @@ poetry run prefect deploy --all
 poetry run prefect worker start --pool crediscore-pool             # terminal 3 (avec MLFLOW_TRACKING_URI)
 poetry run prefect deployment run crediscore-monitoring/crediscore-monitoring
 ```
+
+### 10. API et page de démo
+
+L'API charge le champion de MLflow (`models:/crediscore@champion`) ou, pour une
+démo sans serveur, la sortie locale de `dvc repro train` (`models/`) :
+
+```powershell
+$env:CREDISCORE_MODEL_DIR = "models"        # sinon : MLFLOW_TRACKING_URI + champion du registre
+poetry run uvicorn crediscore.api.main:app --port 8000
+```
+
+| URL | Contenu |
+|---|---|
+| http://localhost:8000/ui/ | page de démo : trois profils types, décision, probabilité, 3 facteurs SHAP (`/ui/#Profil%20risqué` pour un lien direct) |
+| http://localhost:8000/docs | Swagger : `POST /predict`, `POST /predict/batch` (1 à 1 000 dossiers), `GET /model-info`, `GET /health` |
+| http://localhost:8000/metrics | métriques Prometheus (requêtes, latence, décisions, jauges de dérive) |
+
+Le contrat de la réponse est dans `docs/contracts/03-predict-response.md`.
+Les variables sensibles (`CODE_GENDER`…), `SK_ID_CURR` et `TARGET` sont
+refusées en 422.
+
+### 11. Pile de serving : Docker, Blue/Green, Prometheus, Grafana
+
+```powershell
+docker build -t crediscore-api .                   # long la première fois (dépendances)
+docker compose --profile serving up -d             # + api-blue, api-green, nginx, prometheus, grafana
+python scripts/deploy_blue_green.py --version 3    # bascule vers crediscore v3 ; 0 = basculé, 1 = rien n'a changé
+```
+
+`docker compose up -d` sans profil ne démarre que MinIO et MLflow. API derrière
+nginx : http://localhost:8080 ; Prometheus : http://localhost:9090 ;
+Grafana : http://localhost:3000 (tableau de bord « CrediScore API »). Après
+une promotion, le `training_flow` lance lui-même le script. Détails et codes
+de sortie : `docs/handoff/deploiement-apres-promotion.md`, section 5.
+
+### 12. CI/CD
+
+| Workflow | Quand | Ce qu'il fait |
+|---|---|---|
+| `ci.yml`, job `quality` | push sur `main`, `dev`, `feat/**`, `feature/**` ; PR vers `main` et `dev` | `black --check`, `flake8`, `mypy --strict`, `pytest` avec au moins 75 % de couverture |
+| `ci.yml`, job `docker` | idem | construit l'image de l'API (sans push) |
+| `cml.yml` | PR vers `main` et `dev` | commentaire CML sur la PR : KPI de `reports/metrics.json` et couverture |
+
+La CI n'a besoin ni de MinIO ni de MLflow : les tests utilisent
+`tests/fixtures/ci_sample.parquet` ou des données synthétiques.
 
 ## Dépannage
 

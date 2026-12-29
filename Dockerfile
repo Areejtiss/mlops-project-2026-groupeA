@@ -22,13 +22,15 @@ WORKDIR /src
 COPY pyproject.toml poetry.lock README.md ./
 # nvidia-nccl-*: XGBoost's multi-GPU collective library (~350 MB), useless on a
 # CPU API; the lock is complete, so --no-deps installs exactly the rest of it.
-# The cache mount keeps downloaded wheels between builds (BuildKit).
+# The cache mount keeps downloaded wheels between builds (BuildKit). Long
+# timeout and retries: large wheels (xgboost, 130 MB) stall on slow networks.
 RUN --mount=type=cache,target=/root/.cache/pip \
     poetry export --format requirements.txt --only main --output requirements.lock \
     && awk '/^nvidia-nccl-/ {skip=1} !skip {print} skip && !/\\$/ {skip=0}' \
         requirements.lock > requirements.txt \
     && python -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-deps --require-hashes -r requirements.txt
+    && /opt/venv/bin/pip install --timeout 120 --retries 10 \
+        --no-deps --require-hashes -r requirements.txt
 COPY src ./src
 RUN poetry build --format wheel \
     && /opt/venv/bin/pip install --no-cache-dir --no-deps dist/*.whl
