@@ -240,3 +240,19 @@ def test_cost_objective_needs_the_costs_and_objectives_are_checked(
         run("lightgbm", params, synthetic_frame, 1, objective="cost")
     with pytest.raises(ValueError, match="unknown objective 'recall'"):
         run("lightgbm", params, synthetic_frame, 1, objective="recall")
+
+
+def test_auc_objective_is_the_mean_of_the_fold_scores(
+    params: Params, synthetic_frame: pd.DataFrame, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import numpy as np
+
+    from crediscore.models import tune as tune_module
+
+    def fake_cv(pipe: object, X: object, y: object, *, cv: object, scoring: str):
+        assert scoring == "roc_auc"
+        return np.array([0.6, 0.7, 0.7, 0.9, 1.0])  # mean 0.78, median 0.7
+
+    monkeypatch.setattr(tune_module, "cross_val_score", fake_cv)
+    _, value = run("lightgbm", params, synthetic_frame, 1)
+    assert value == pytest.approx(0.78)
