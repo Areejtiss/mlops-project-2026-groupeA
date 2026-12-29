@@ -150,3 +150,8 @@ def download_refreshed_file(md5: str, dest_dir: Path) -> Path | None:
     if file_md5(Path(local)) != md5:
         raise StepError(f"run {run_id} holds a file whose md5 is not {md5}")
     return Path(local)
+
+
+def run_script(path: Path, args: Sequence[str]) -> int:
+    """Run ``python <path> <args>`` with this interpreter, return its exit code."""
+    return subprocess.run([sys.executable, str(path), *args], check=False).returncode

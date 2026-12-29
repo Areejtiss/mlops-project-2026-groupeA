@@ -246,3 +246,14 @@ def test_a_failed_drift_upload_marks_the_run_failed(
     assert experiment is not None
     (run,) = tracking.search_runs([experiment.experiment_id])
     assert run.info.status == "FAILED"
+
+
+def test_run_script_returns_the_scripts_exit_code(tmp_path: Path) -> None:
+    from crediscore.flows.runner import run_script
+
+    script = tmp_path / "exit_three.py"
+    script.write_text(
+        "import sys\nsys.exit(3 if sys.argv[1:] == ['--version', '4'] else 9)\n",
+        "utf-8",
+    )
+    assert run_script(script, ["--version", "4"]) == 3
