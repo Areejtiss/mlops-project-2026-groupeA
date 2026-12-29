@@ -119,7 +119,9 @@ def cv_cost_per_file(
 
     Returns:
         Mean over the folds of the held-out cost per file at the thresholds
-        optimized on that held-out part.
+        optimized on that held-out part. The thresholds see the part they
+        are scored on, so the figure is optimistic (about 2 % on the real fit
+        part): it ranks trials, validation gives the unbiased cost.
     """
     per_fold = []
     for tr, te in folds.split(X, y):
