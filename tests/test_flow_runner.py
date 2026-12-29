@@ -15,7 +15,9 @@ from crediscore.data.refresh import file_md5
 from crediscore.flows.runner import (
     DATA_EXPERIMENT,
     HASH_TAG,
+    MONITORING_EXPERIMENT,
     download_refreshed_file,
+    log_drift_report,
     log_refreshed_file,
     model_version_hash,
     run_module,
@@ -203,3 +205,55 @@ def test_a_failed_upload_marks_the_run_failed_and_raises(
     (run,) = tracking.search_runs([experiment.experiment_id])
     assert run.info.status == "FAILED"
     assert download_refreshed_file(file_md5(path), tmp_path / "restored") is None
+
+
+def drift_files(tmp_path: Path) -> list[Path]:
+    report = tmp_path / "2026-12-29_060000.json"
+    report.write_text('{"alert": true}', "utf-8")
+    html = tmp_path / "2026-12-29_060000.html"
+    html.write_text("<html/>", "utf-8")
+    return [report, html]
+
+
+def test_a_drift_report_is_archived_with_its_tags(
+    tracking: MlflowClient, tmp_path: Path
+) -> None:
+    files = drift_files(tmp_path)
+    log_drift_report(files, {"alert": "true", "batch": "b.parquet"})
+    experiment = tracking.get_experiment_by_name(MONITORING_EXPERIMENT)
+    assert experiment is not None
+    (run,) = tracking.search_runs([experiment.experiment_id])
+    assert run.info.status == "FINISHED"
+    assert run.info.run_name == "drift"
+    assert run.data.tags["alert"] == "true"
+    assert run.data.tags["batch"] == "b.parquet"
+    names = sorted(a.path for a in tracking.list_artifacts(run.info.run_id))
+    assert names == ["2026-12-29_060000.html", "2026-12-29_060000.json"]
+
+
+def test_a_failed_drift_upload_marks_the_run_failed(
+    monkeypatch: pytest.MonkeyPatch, tracking: MlflowClient, tmp_path: Path
+) -> None:
+    files = drift_files(tmp_path)
+
+    def broken(self: MlflowClient, run_id: str, local_path: str) -> None:
+        raise OSError("artifact store full")
+
+    monkeypatch.setattr(MlflowClient, "log_artifact", broken)
+    with pytest.raises(OSError, match="store full"):
+        log_drift_report(files, {"alert": "false"})
+    experiment = tracking.get_experiment_by_name(MONITORING_EXPERIMENT)
+    assert experiment is not None
+    (run,) = tracking.search_runs([experiment.experiment_id])
+    assert run.info.status == "FAILED"
+
+
+def test_run_script_returns_the_scripts_exit_code(tmp_path: Path) -> None:
+    from crediscore.flows.runner import run_script
+
+    script = tmp_path / "exit_three.py"
+    script.write_text(
+        "import sys\nsys.exit(3 if sys.argv[1:] == ['--version', '4'] else 9)\n",
+        "utf-8",
+    )
+    assert run_script(script, ["--version", "4"]) == 3

@@ -22,6 +22,7 @@ CHAMPION_URI = f"models:/{MODEL_NAME}@champion"
 CHAMPION_PARAMS = Path("configs/champion_model_params.json")
 CHALLENGER_DIR = Path("models/challenger")  # never models/: DVC's train output
 METRICS_FILE = Path("reports/metrics.json")  # D5 age anchor for the drift report
+DEPLOY_SCRIPT = Path("scripts/deploy_blue_green.py")  # Iyed's Blue/Green switch
 
 TrainingDecision = Literal["train", "skip_same_data", "bootstrap_pending"]
 
@@ -84,6 +85,18 @@ def train_command(train_file: Path, params_file: Path) -> list[str]:
         "--params",
         str(params_file),
     ]
+
+
+def deploy_command(version: str) -> list[str]:
+    """Arguments of the Blue/Green script for ``crediscore v<version>``.
+
+    Args:
+        version: The promoted Model Registry version.
+
+    Returns:
+        ``["--version", version]`` (docs/handoff/deploiement-apres-promotion.md).
+    """
+    return ["--version", version]
 
 
 def registry_command(train_file: Path, params_file: Path) -> list[str]:

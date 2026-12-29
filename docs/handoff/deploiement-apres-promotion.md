@@ -5,35 +5,53 @@ la boucle aille jusqu'au déploiement Blue/Green.
 
 ## 1. Ce que le flow fait aujourd'hui
 
-`crediscore-training` (`src/crediscore/flows/training_flow.py`) se termine
-par `promote`. Quand le challenger gagne :
+`crediscore-training` (`src/crediscore/flows/training_flow.py`) enchaîne
+`promote` puis, si le challenger gagne, `deploy`. Quand le challenger gagne :
 
 - l'alias MLflow `crediscore@champion` pointe sur la **nouvelle version**
   (c'est `promote` d'Achraf qui le déplace) ;
-- le flow renvoie `TrainingResult(status="promoted", version="<n>", ...)` ;
+- la tâche `deploy` lance ton script (section 2) ;
+- le flow renvoie `TrainingResult(status="promoted", version="<n>",
+  deployed=True|False, ...)` ;
 - un artefact Markdown Prefect `crediscore-training` affiche
-  `version to deploy: crediscore v<n>` ;
+  `version to deploy: crediscore v<n>` puis `deployed: yes` ou
+  `deployed: no (deploy script missing)` ;
 - la décision complète est dans `reports/promotion/promotion_<uuid>.json`
   (scores des deux modèles sur le hold-out, contrôles refusés).
 
 Dans tous les autres statuts (`kept_champion`, `skipped_same_data`,
 `already_champion`, `bootstrap_pending`), il n'y a **rien à déployer** :
-`@champion` n'a pas bougé.
+`@champion` n'a pas bougé et `deploy` n'est jamais appelé.
 
-## 2. Ce qu'il faut brancher
+## 2. Le contrat de ton script (option 1, branchée de mon côté)
 
-Le script `scripts/deploy_blue_green.py` (le tien) n'existe pas encore dans
-`dev`. Deux options, à toi de choisir :
+L'option 1 est retenue et **déjà branchée** dans le flow : il ne te reste
+qu'à écrire `scripts/deploy_blue_green.py`. Le flow l'appelle ainsi, depuis
+la racine du dépôt, avec le Python du worker :
 
-1. **Le flow appelle ton script** (recommandé : la boucle est complète et
-   visible dans Prefect). Après `promote`, si `status == "promoted"`, une
-   tâche `deploy` lance `python scripts/deploy_blue_green.py --version <n>`
-   (sans retry tant que ton script n'est pas idempotent). Il me faut :
-   la ligne de commande exacte, ses codes de sortie, et s'il attend la fin
-   du basculement. J'ajoute la tâche et ses tests (PR que tu relis).
-2. **Ton déploiement suit l'alias** : l'API recharge `models:/crediscore@champion`
-   (au démarrage, ou périodiquement) ; le flow n'a rien à appeler. Plus
-   simple, mais pas de Blue/Green contrôlé ni de retour arrière par le flow.
+```
+python scripts/deploy_blue_green.py --version <n>
+```
+
+- `<n>` : le numéro de version MLflow de `crediscore` qui vient de passer
+  `@champion`.
+- Le flow **attend la fin** du script et lit son code de sortie :
+  - **0** = le trafic est basculé sur la version `<n>` → `deployed: yes` ;
+  - **tout autre code** = échec (rien n'a basculé, ou ton script a fait le
+    retour arrière) → la tâche lève `StepError("deploy failed with exit code
+    N: crediscore v<n> is @champion but not deployed")` et **le run échoue**.
+    **Aucun retry** (un basculement à moitié fait n'est pas forcément
+    idempotent). La version reste `@champion` : il faut la déployer à la
+    main (`python scripts/deploy_blue_green.py --version <n>`).
+- **Script absent** (cas actuel) : le run réussit avec `deployed: false` et
+  l'artefact affiche `deployed: no (deploy script missing)`.
+
+Si tu veux une autre ligne de commande ou d'autres codes, dis-le dans ta PR :
+seuls `DEPLOY_SCRIPT` et `deploy_command` (`src/crediscore/flows/steps.py`)
+sont à changer.
+
+L'option 2 (l'API recharge `models:/crediscore@champion` d'elle-même) reste
+compatible : sans script, le flow s'arrête à la promotion.
 
 ## 3. Garanties de mon côté
 

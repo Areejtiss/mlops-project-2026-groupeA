@@ -36,6 +36,10 @@ class Fake:
         self.champion: str | None = "c" * 32
         self.subflows: list[dict[str, Any]] = []
         self.deployments: list[tuple[str, dict[str, Any], Any]] = []
+        self.archived: list[tuple[list[Path], dict[str, str]]] = []
+        self.archive_error: Exception | None = None
+        self.archive_attempts = 0
+        self.events: list[str] = []  # order of archive and trigger
 
     def run_module(self, args: Sequence[str]) -> int:
         self.calls.append(list(args))
@@ -45,8 +49,16 @@ class Fake:
             out.mkdir(parents=True, exist_ok=True)
             report = {"alert": self.alert, "drift_share": 0.4, "psi": {}}
             (out / "latest.json").write_text(json.dumps(report), "utf-8")
+            (out / "2026-12-28_060000.json").write_text(json.dumps(report), "utf-8")
             (out / "2026-12-28_060000.html").write_text("<html/>", "utf-8")
         return code
+
+    def log_drift_report(self, files: Sequence[Path], tags: dict[str, str]) -> None:
+        self.archive_attempts += 1
+        if self.archive_error is not None:
+            raise self.archive_error
+        self.archived.append((list(files), tags))
+        self.events.append("archive")
 
     def model_version_hash(self, alias: str) -> str | None:
         assert alias == "champion"
@@ -54,12 +66,14 @@ class Fake:
 
     def training_flow(self, **kwargs: Any) -> TrainingResult:
         self.subflows.append(kwargs)
+        self.events.append("trigger")
         return TrainingResult("kept_champion", "abc")
 
     def run_deployment(
         self, name: str, parameters: dict[str, Any], timeout: Any
     ) -> None:
         self.deployments.append((name, parameters, timeout))
+        self.events.append("trigger")
 
     def drifted(self) -> list[str]:
         return [Path(c[c.index("--current") + 1]).name for c in self.calls]
@@ -70,10 +84,16 @@ def fake(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Fake:
     fake = Fake()
     monkeypatch.setattr(runner, "run_module", fake.run_module)
     monkeypatch.setattr(runner, "model_version_hash", fake.model_version_hash)
+    monkeypatch.setattr(runner, "log_drift_report", fake.log_drift_report)
     monkeypatch.setattr(mf, "training_flow", fake.training_flow)
     monkeypatch.setattr(mf, "run_deployment", fake.run_deployment)
     monkeypatch.setattr(
         mf, "detect_drift", mf.detect_drift.with_options(retry_delay_seconds=0)
+    )
+    monkeypatch.setattr(
+        mf,
+        "archive_drift_report",
+        mf.archive_drift_report.with_options(retry_delay_seconds=0),
     )
     monkeypatch.chdir(tmp_path)
     return fake
@@ -293,3 +313,63 @@ def test_other_training_errors_fail_and_keep_the_batch(
     with pytest.raises(json.JSONDecodeError):
         run(trigger="subflow")
     assert file_md5(batch) not in mf.read_processed(mf.PROCESSED_FILE)
+
+
+# --- archived drift reports (lot D, S6) -------------------------------------
+
+
+def test_the_drift_report_is_archived_before_the_trigger(fake: Fake) -> None:
+    run(current="b.parquet", trigger="subflow")
+    ((files, tags),) = fake.archived
+    assert files == [
+        Path("reports/drift/2026-12-28_060000.json"),
+        Path("reports/drift/2026-12-28_060000.html"),
+    ]
+    assert tags == {"alert": "true", "batch": "b.parquet", "drift_share": "0.4"}
+    assert fake.events == ["archive", "trigger"]
+
+
+def test_a_report_without_alert_is_archived_too(fake: Fake) -> None:
+    fake.alert = False
+    assert run(current="b.parquet", trigger="none") == "no_alert"
+    ((_, tags),) = fake.archived
+    assert tags["alert"] == "false"
+
+
+def test_without_a_timestamped_json_latest_is_archived(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_json(args: Sequence[str]) -> int:
+        code = Fake.run_module(fake, args)
+        Path("reports/drift/2026-12-28_060000.json").unlink()
+        return code
+
+    monkeypatch.setattr(runner, "run_module", no_json)
+    run(current="b.parquet", trigger="none")
+    assert fake.archived[0][0][0] == Path("reports/drift/latest.json")
+
+
+def test_no_html_report_is_an_error(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_html(args: Sequence[str]) -> int:
+        code = Fake.run_module(fake, args)
+        Path("reports/drift/2026-12-28_060000.html").unlink()
+        return code
+
+    monkeypatch.setattr(runner, "run_module", no_html)
+    with pytest.raises(StepError, match="HTML"):
+        run(current="b.parquet", trigger="none")
+    assert fake.archived == []
+
+
+def test_a_failed_archive_is_retried_once_then_leaves_the_batch_unprocessed(
+    fake: Fake,
+) -> None:
+    fake.archive_error = OSError("MLflow down")
+    incoming("b1.parquet", b"one", 1_000)
+    with pytest.raises(OSError, match="MLflow down"):
+        run(trigger="subflow")
+    assert fake.archive_attempts == 2
+    assert fake.subflows == []
+    assert not mf.PROCESSED_FILE.exists()

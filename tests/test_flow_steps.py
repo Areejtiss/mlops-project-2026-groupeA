@@ -233,3 +233,10 @@ def test_a_failed_field_that_is_not_a_list_is_an_error(failed: object) -> None:
 def test_a_decision_without_a_version_has_no_version() -> None:
     outcome = promotion_outcome(1, {"promote": False, "failed": ["cost"]})
     assert outcome.version is None
+
+
+def test_deploy_command_names_the_version() -> None:
+    from crediscore.flows.steps import DEPLOY_SCRIPT, deploy_command
+
+    assert DEPLOY_SCRIPT == Path("scripts/deploy_blue_green.py")
+    assert deploy_command("4") == ["--version", "4"]
