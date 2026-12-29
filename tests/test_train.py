@@ -553,7 +553,7 @@ def test_objective_needs_tune(
 
 
 def test_negative_tune_is_rejected(
-    train_file: Path, capsys: pytest.CaptureFixture[str]
+    train_file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit):
         main(
@@ -562,6 +562,8 @@ def test_negative_tune_is_rejected(
                 str(PARAMS_FILE),
                 "--train",
                 str(train_file),
+                "--output-dir",
+                str(tmp_path / "out"),
                 "--model",
                 "lightgbm",
                 "--tune",
