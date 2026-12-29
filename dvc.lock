@@ -84,8 +84,8 @@ stages:
       size: 673
     - path: src/crediscore/data/featurize.py
       hash: md5
-      md5: b451b0801a46375de6ef6c655fa6fb3d
-      size: 5560
+      md5: 4ad167f44a1ac6c9efe46e12c0f7a6eb
+      size: 6738
     - path: src/crediscore/data/sampling.py
       hash: md5
       md5: 1f4853431dba72187f52c989d0a11884
@@ -152,14 +152,14 @@ stages:
     outs:
     - path: data/processed/features.parquet
       hash: md5
-      md5: cba7f6c36c2f798cc2d5faec8a26a6e9
+      md5: 3fc5e474f6888f0387ef2d6bb339a4ed
       size: 5882922
   split:
     cmd: python -m crediscore.data.split
     deps:
     - path: data/processed/features.parquet
       hash: md5
-      md5: cba7f6c36c2f798cc2d5faec8a26a6e9
+      md5: 3fc5e474f6888f0387ef2d6bb339a4ed
       size: 5882922
     - path: src/crediscore/data/sampling.py
       hash: md5
@@ -179,45 +179,44 @@ stages:
     outs:
     - path: data/processed/test.parquet
       hash: md5
-      md5: caaefbf15f21adefbf16652131129de5
+      md5: 0b61ce3cb86b9dae5708e898d3835948
       size: 1465492
     - path: data/processed/train.parquet
       hash: md5
-      md5: d75701c6b85f82ff9af7349fa5aced46
+      md5: d0178dcfbc4973fc61524219c72ec849
       size: 4809682
     - path: tests/fixtures/ci_sample.parquet
       hash: md5
-      md5: b592bc0a008970e463671935ad4514f6
+      md5: 1723f21d885a59a820626713b55be9c5
       size: 459032
   simulate_crisis:
     cmd: python -m crediscore.monitoring.simulator
     deps:
     - path: data/processed/test.parquet
       hash: md5
-      md5: caaefbf15f21adefbf16652131129de5
+      md5: 0b61ce3cb86b9dae5708e898d3835948
       size: 1465492
     - path: src/crediscore/data/featurize.py
       hash: md5
-      md5: b451b0801a46375de6ef6c655fa6fb3d
-      size: 5560
+      md5: 4ad167f44a1ac6c9efe46e12c0f7a6eb
+      size: 6738
     - path: src/crediscore/monitoring/simulator.py
       hash: md5
-      md5: 36c9de7a4105ddce3518372abd0db79a
-      size: 4460
+      md5: 4759167e2725ef8762414e5937ccda1c
+      size: 15504
     params:
       params.yaml:
         data.processed_dir: data/processed
-        drift:
-          seed: 7
-          economic_crisis:
-            income_factor: 0.8
-            credit_factor: 1.25
-            employment_factor: 0.7
-            noise_std: 0.05
+        drift.economic_crisis:
+          income_factor: 0.8
+          credit_factor: 1.25
+          employment_factor: 0.7
+          noise_std: 0.05
+        drift.seed: 7
     outs:
     - path: data/simulated/economic_crisis.parquet
       hash: md5
-      md5: e5b6bbe040e2eb85975341abe3964465
+      md5: ff4223968c3b80ed6a4bb058a3ee3ece
       size: 2294504
   train:
     cmd: python -m crediscore.models.train --model lightgbm --model-params
@@ -233,8 +232,8 @@ stages:
       size: 4809682
     - path: src/crediscore/config.py
       hash: md5
-      md5: cc0c9e47aa953f2ee4f5eb2ff89a8861
-      size: 5930
+      md5: 96cb441496f514444f368d424efc9bca
+      size: 6518
     - path: src/crediscore/models/cost.py
       hash: md5
       md5: a1104294bc97af39ad7added73f5c331
@@ -317,7 +316,7 @@ stages:
     outs:
     - path: models/model.joblib
       hash: md5
-      md5: 66def444607dec07a851a3ce56d5f138
+      md5: 966d51a563ab46a980e43ad3c20bdd48
       size: 975901
     - path: models/thresholds.json
       hash: md5
@@ -453,12 +452,12 @@ stages:
       size: 166133370
     - path: src/crediscore/config.py
       hash: md5
-      md5: cc0c9e47aa953f2ee4f5eb2ff89a8861
-      size: 5930
+      md5: 195d0c3feeb89fbd14fdb8f577852d87
+      size: 6605
     - path: src/crediscore/data/featurize.py
       hash: md5
-      md5: 6159f7bdf3ac5be4b8ac396ba4497462
-      size: 6038
+      md5: 4ad167f44a1ac6c9efe46e12c0f7a6eb
+      size: 6738
     - path: src/crediscore/data/holdout.py
       hash: md5
       md5: 05e35c269eb67b73e55ae68abd7c2602
@@ -531,3 +530,149 @@ stages:
       hash: md5
       md5: 8bc410e828b2db35adcdcd61366f0b55
       size: 1477905
+  simulate_inclusion:
+    cmd: python -m crediscore.monitoring.simulator --scenario inclusion_campaign
+    deps:
+    - path: data/processed/test.parquet
+      hash: md5
+      md5: 0b61ce3cb86b9dae5708e898d3835948
+      size: 1465492
+    - path: src/crediscore/data/featurize.py
+      hash: md5
+      md5: 4ad167f44a1ac6c9efe46e12c0f7a6eb
+      size: 6738
+    - path: src/crediscore/monitoring/simulator.py
+      hash: md5
+      md5: 4759167e2725ef8762414e5937ccda1c
+      size: 15504
+    params:
+      params.yaml:
+        data.processed_dir: data/processed
+        drift.inclusion_campaign:
+          young_share: 0.3
+          young_max_age: 30
+          resample_thin_file_share: 0.6
+          ext_source_missing_rate: 0.1
+        drift.seed: 7
+    outs:
+    - path: data/simulated/inclusion_campaign.parquet
+      hash: md5
+      md5: 253706c389177c78b9b5c47e29393127
+      size: 1187077
+  simulate_concept_drift:
+    cmd: python -m crediscore.monitoring.simulator --scenario concept_drift
+    deps:
+    - path: data/processed/test.parquet
+      hash: md5
+      md5: 0b61ce3cb86b9dae5708e898d3835948
+      size: 1465492
+    - path: src/crediscore/monitoring/simulator.py
+      hash: md5
+      md5: 4759167e2725ef8762414e5937ccda1c
+      size: 15504
+    params:
+      params.yaml:
+        data.processed_dir: data/processed
+        drift.concept_drift:
+          income_type: Commercial associate
+          flip_share: 0.1
+        drift.seed: 7
+        target: TARGET
+    outs:
+    - path: data/simulated/concept_drift.parquet
+      hash: md5
+      md5: 9e68a912e6cbe749e4dd5cf9cd0a3840
+      size: 1465956
+  production:
+    cmd: python -m crediscore.data.production
+    deps:
+    - path: data/processed/features.parquet
+      hash: md5
+      md5: 3fc5e474f6888f0387ef2d6bb339a4ed
+      size: 5882922
+    - path: data/processed/holdout.parquet
+      hash: md5
+      md5: 8bc410e828b2db35adcdcd61366f0b55
+      size: 1477905
+    - path: data/raw/application_train.csv
+      hash: md5
+      md5: 793a017f41fbac1dc28176b26dbab30e
+      size: 166133370
+    - path: src/crediscore/data/featurize.py
+      hash: md5
+      md5: 4ad167f44a1ac6c9efe46e12c0f7a6eb
+      size: 6738
+    - path: src/crediscore/data/production.py
+      hash: md5
+      md5: 0c924e7ea6ecb933aded0838fad64a28
+      size: 3398
+    - path: src/crediscore/data/sampling.py
+      hash: md5
+      md5: 1f4853431dba72187f52c989d0a11884
+      size: 1424
+    - path: src/crediscore/data/schema.py
+      hash: md5
+      md5: dcf7d96d3c258ccefff6d12df2cda5d0
+      size: 1743
+    params:
+      params.yaml:
+        data.missing_threshold: 0.6
+        data.processed_dir: data/processed
+        data.production_batch_size: 10000
+        data.production_batches: 3
+        data.random_state: 42
+        data.raw_path: data/raw/application_train.csv
+        features:
+          numeric:
+          - AMT_INCOME_TOTAL
+          - AMT_CREDIT
+          - AMT_ANNUITY
+          - AMT_GOODS_PRICE
+          - EXT_SOURCE_1
+          - EXT_SOURCE_2
+          - EXT_SOURCE_3
+          - CNT_CHILDREN
+          - CNT_FAM_MEMBERS
+          - REGION_POPULATION_RELATIVE
+          - REGION_RATING_CLIENT_W_CITY
+          - DAYS_REGISTRATION
+          - DAYS_ID_PUBLISH
+          - DAYS_LAST_PHONE_CHANGE
+          - REG_CITY_NOT_WORK_CITY
+          - LIVE_CITY_NOT_WORK_CITY
+          - FLAG_WORK_PHONE
+          - FLAG_PHONE
+          - FLAG_DOCUMENT_3
+          - OBS_30_CNT_SOCIAL_CIRCLE
+          - DEF_30_CNT_SOCIAL_CIRCLE
+          - AMT_REQ_CREDIT_BUREAU_YEAR
+          - TOTALAREA_MODE
+          - ANNUITY_INCOME_RATIO
+          - CREDIT_INCOME_RATIO
+          - CREDIT_TERM
+          - AGE_YEARS
+          - EMPLOYED_YEARS
+          - DAYS_EMPLOYED_ANOM
+          - EXT_SOURCE_MISSING_COUNT
+          - IS_THIN_FILE
+          categorical:
+          - NAME_CONTRACT_TYPE
+          - NAME_INCOME_TYPE
+          - NAME_EDUCATION_TYPE
+          - NAME_FAMILY_STATUS
+          - NAME_HOUSING_TYPE
+          - OCCUPATION_TYPE
+          - FLAG_OWN_CAR
+          - FLAG_OWN_REALTY
+          - NAME_TYPE_SUITE
+          - ORGANIZATION_TYPE
+        id_col: SK_ID_CURR
+        sensitive_cols:
+        - CODE_GENDER
+        target: TARGET
+    outs:
+    - path: data/production
+      hash: md5
+      md5: 15a68d65eb01f4bd8f41ef96abb1da84.dir
+      size: 2459018
+      nfiles: 3

@@ -2,12 +2,14 @@
 
 Usage:
     poetry run python -m crediscore.data.validate
+    poetry run python -m crediscore.data.validate --params other_params.yaml
 
 Writes reports/validation.json (one entry per check) and exits with code 1 if
 any check fails, so `dvc repro` and the Prefect flow stop right here instead of
 training on bad data.
 """
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -103,9 +105,11 @@ def write_report(report: dict[str, Any], path: Path = REPORT_PATH) -> None:
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     """Command-line entry point (DVC stage `validate`)."""
-    params = load_params()
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--params", type=Path, default=Path("params.yaml"))
+    params = load_params(parser.parse_args(argv).params)
     df = pd.read_csv(params.data.raw_path)
     report = validate(df, params)
     write_report(report)

@@ -74,6 +74,32 @@ stages:
     outs:
       - data/processed/holdout.parquet
 
+  # Production pool (Areej): labelled raw rows outside the sample AND the
+  # hold-out, cut into batches of future traffic for the retraining loop.
+  production:
+    cmd: python -m crediscore.data.production
+    deps:
+      - src/crediscore/data/production.py
+      - src/crediscore/data/featurize.py
+      - src/crediscore/data/sampling.py
+      - src/crediscore/data/schema.py
+      - data/raw/application_train.csv
+      - data/processed/features.parquet
+      - data/processed/holdout.parquet
+    params:
+      - data.raw_path
+      - data.processed_dir
+      - data.random_state
+      - data.missing_threshold
+      - data.production_batches
+      - data.production_batch_size
+      - id_col
+      - target
+      - sensitive_cols
+      - features
+    outs:
+      - data/production
+
   split:
     cmd: python -m crediscore.data.split
     deps:
@@ -164,9 +190,38 @@ stages:
       - data/processed/test.parquet
     params:
       - data.processed_dir
-      - drift
+      - drift.seed
+      - drift.economic_crisis
     outs:
       - data/simulated/economic_crisis.parquet
+
+  # The two other drift scenarios (SYNOPSIS 5), also on the test set: for drift
+  # DETECTION only, never training data (test rows would leak).
+  simulate_inclusion:
+    cmd: python -m crediscore.monitoring.simulator --scenario inclusion_campaign
+    deps:
+      - src/crediscore/monitoring/simulator.py
+      - src/crediscore/data/featurize.py   # ext_source_flags
+      - data/processed/test.parquet
+    params:
+      - data.processed_dir
+      - drift.seed
+      - drift.inclusion_campaign
+    outs:
+      - data/simulated/inclusion_campaign.parquet
+
+  simulate_concept_drift:
+    cmd: python -m crediscore.monitoring.simulator --scenario concept_drift
+    deps:
+      - src/crediscore/monitoring/simulator.py
+      - data/processed/test.parquet
+    params:
+      - data.processed_dir
+      - target
+      - drift.seed
+      - drift.concept_drift
+    outs:
+      - data/simulated/concept_drift.parquet
 
   # Drift report of the crisis batch against the test set (Achraf, contract 4).
   # The timestamped JSON/HTML pair lands next to latest.json, outside DVC.

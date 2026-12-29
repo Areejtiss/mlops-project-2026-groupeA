@@ -9,6 +9,7 @@ import pytest
 
 from crediscore.config import Params, load_params
 from crediscore.data.schema import DERIVED_FEATURES, required_raw_columns
+from crediscore.data import validate as validate_module
 from crediscore.data.validate import validate, write_report
 
 PARAMS_FILE = Path(__file__).resolve().parents[1] / "params.yaml"
@@ -99,3 +100,24 @@ def test_report_is_written_as_json(
     path = tmp_path / "reports" / "validation.json"
     write_report(report, path)
     assert json.loads(path.read_text(encoding="utf-8"))["passed"] is True
+
+
+class _Loaded(Exception):
+    """Stops main() right after it chose its params file."""
+
+
+def test_main_reads_the_params_file_it_is_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[Path] = []
+
+    def fake_load(path: Path) -> Params:
+        seen.append(path)
+        raise _Loaded
+
+    monkeypatch.setattr(validate_module, "load_params", fake_load)
+    with pytest.raises(_Loaded):
+        validate_module.main(["--params", "cfg/other.yaml"])
+    with pytest.raises(_Loaded):
+        validate_module.main([])
+    assert seen == [Path("cfg/other.yaml"), Path("params.yaml")]

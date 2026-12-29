@@ -33,6 +33,8 @@ class DataConfig(StrictModel):
     missing_threshold: float = Field(gt=0, lt=1)
     ci_sample_size: int = Field(gt=0)
     holdout_size: int = Field(gt=0)
+    production_batches: int = Field(gt=0)
+    production_batch_size: int = Field(gt=0)
 
     @model_validator(mode="after")
     def ci_sample_smaller_than_sample(self) -> Self:
@@ -119,11 +121,29 @@ class EconomicCrisisConfig(StrictModel):
     noise_std: float = Field(ge=0, lt=1)
 
 
+class InclusionCampaignConfig(StrictModel):
+    """Target shares of the "inclusion campaign" drift scenario."""
+
+    young_share: float = Field(gt=0, lt=1)
+    young_max_age: float = Field(ge=18)
+    resample_thin_file_share: float = Field(gt=0, lt=1)
+    ext_source_missing_rate: float = Field(ge=0, lt=1)
+
+
+class ConceptDriftConfig(StrictModel):
+    """The group whose good payers are relabelled as defaults."""
+
+    income_type: str = Field(min_length=1)
+    flip_share: float = Field(gt=0, le=1)
+
+
 class DriftConfig(StrictModel):
     """Drift simulation parameters."""
 
     seed: int = Field(ge=0)
     economic_crisis: EconomicCrisisConfig
+    inclusion_campaign: InclusionCampaignConfig
+    concept_drift: ConceptDriftConfig
 
 
 class MonitoringConfig(StrictModel):

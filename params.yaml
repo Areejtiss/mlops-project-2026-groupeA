@@ -13,6 +13,10 @@ data:
   missing_threshold: 0.6    # drop columns with more than 60% missing values
   ci_sample_size: 5000      # committed fixture used by CI and CML
   holdout_size: 20000       # labelled rows outside the sample: promotion batch
+  # Production pool: labelled raw rows outside the sample AND the hold-out,
+  # cut into batches of future traffic for the retraining loop (data/production/).
+  production_batches: 3
+  production_batch_size: 10000
 
 id_col: SK_ID_CURR          # identifier, never a feature
 target: TARGET              # 1 = payment difficulties (~8% positives)
@@ -111,6 +115,17 @@ drift:
     credit_factor: 1.25     # loans (credit and annuity) grow by 25%
     employment_factor: 0.7  # employment seniority shrinks by 30% (job losses)
     noise_std: 0.05         # relative gaussian noise on the shifted columns
+  # Inclusion campaign: more young and thin-file applicants (data drift).
+  inclusion_campaign:
+    young_share: 0.3              # share of applicants under young_max_age (14.9% today)
+    young_max_age: 30
+    resample_thin_file_share: 0.6 # thin-file share after resampling, before the
+                                  # missing values are injected (39.4% today)
+    ext_source_missing_rate: 0.1  # extra share of EXT_SOURCE values set missing
+  # Concept drift: one group defaults more, the features do not move.
+  concept_drift:
+    income_type: Commercial associate  # NAME_INCOME_TYPE group hit by the shock
+    flip_share: 0.1                    # share of its good payers relabelled 1
 
 # Drift DETECTION (monitoring/drift.py, Achraf): alert thresholds of the drift
 # report (contract 4). Separate from `drift:` above, which configures the simulator.
