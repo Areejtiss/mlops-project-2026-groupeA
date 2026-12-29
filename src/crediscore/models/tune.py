@@ -1,10 +1,18 @@
 """Optuna search of the boosted models' hyperparameters on the fit part (L3-2).
 
-Objective: mean ROC-AUC of a 5-fold stratified CV of the uncalibrated
-pipeline, on the fit part only (80 % of train; validation and test are never
-read here). Sampler: `TPESampler(seed=params.data.random_state)`. Calibration
-is left out of the objective: isotonic calibration is monotone, so it barely
-moves the ranking that ROC-AUC measures, and it would multiply the cost by 6.
+Everything runs on the fit part only (80 % of train; validation and test are
+never read here), with a 5-fold stratified CV and
+`TPESampler(seed=params.data.random_state)`. Two objectives:
+
+- `auc` (default, L3-2): mean ROC-AUC of the uncalibrated pipeline,
+  maximized. Calibration is left out: isotonic calibration is monotone, so it
+  barely moves the ranking that ROC-AUC measures, and it would multiply the
+  cost by 6.
+- `cost` (lot 8): per fold, the calibrated pipeline (contract 2) is fitted on
+  the fold's train part, the 3-zone thresholds are optimized on its held-out
+  part under the D3/D8 constraints, and the business cost per file is scored
+  there; the mean over the folds is minimized. This is what `train` does with
+  the validation set, repeated 5 times inside the fit part.
 
 Search spaces (small on purpose, about 25 trials each):
 
@@ -25,6 +33,10 @@ Usage:
 
     best, cv_auc = tune(X_fit, y_fit, "lightgbm", numeric=num, categorical=cat,
                         seed=42, n_trials=25, on_trial=print)
+    costs = {"cost_fn": 5, "cost_fp": 1, "cost_review": 0.3,
+             "min_recall": 0.65, "max_review_share": 0.15}
+    best, cv_cost = tune(X_fit, y_fit, "lightgbm", numeric=num, categorical=cat,
+                         seed=42, n_trials=80, objective="cost", costs=costs)
 """
 
 from collections.abc import Callable
@@ -34,10 +46,15 @@ import numpy as np
 import optuna
 import pandas as pd
 from sklearn.model_selection import StratifiedKFold, cross_val_score
+from sklearn.pipeline import Pipeline
 
-from crediscore.models.pipeline import build_pipeline, imbalance_params
+from crediscore.models.pipeline import build_pipeline, calibrate, imbalance_params
+from crediscore.models.threshold import optimize_thresholds, zone_metrics
 
 TrialCallback = Callable[[int, dict[str, Any], float], None]
+# Objective -> name of the CV metric it optimizes (MLflow metric suffix).
+OBJECTIVES = {"auc": "roc_auc", "cost": "cost_per_file"}
+COST_KEYS = ("cost_fn", "cost_fp", "cost_review")
 
 
 def _lightgbm_space(trial: optuna.Trial) -> dict[str, Any]:
@@ -70,6 +87,37 @@ SEARCH_SPACES: dict[str, Callable[[optuna.Trial], dict[str, Any]]] = {
 }
 
 
+def cv_cost_per_file(
+    pipe: Pipeline,
+    X: pd.DataFrame,
+    y: np.ndarray,
+    folds: StratifiedKFold,
+    costs: dict[str, float],
+) -> float:
+    """Mean business cost per file of the calibrated pipeline over the folds.
+
+    Args:
+        pipe: Unfitted pipeline from `build_pipeline`.
+        X: Fit-part features.
+        y: Fit-part labels.
+        folds: The CV splitter.
+        costs: `cost_fn`, `cost_fp`, `cost_review`, `min_recall`,
+            `max_review_share` (params.yaml values).
+
+    Returns:
+        Mean over the folds of the held-out cost per file at the thresholds
+        optimized on that held-out part.
+    """
+    per_fold = []
+    for tr, te in folds.split(X, y):
+        model = calibrate(pipe).fit(X.iloc[tr], y[tr])
+        proba = model.predict_proba(X.iloc[te])[:, 1]
+        low, high = optimize_thresholds(y[te], proba, **costs)
+        zone_costs = {k: costs[k] for k in COST_KEYS}
+        per_fold.append(zone_metrics(y[te], proba, low, high, **zone_costs))
+    return float(np.mean([m["cost_per_file"] for m in per_fold]))
+
+
 def tune(
     X: pd.DataFrame,
     y: np.ndarray,
@@ -80,8 +128,10 @@ def tune(
     seed: int,
     n_trials: int,
     on_trial: TrialCallback | None = None,
+    objective: str = "auc",
+    costs: dict[str, float] | None = None,
 ) -> tuple[dict[str, Any], float]:
-    """Seeded TPE search maximizing the 5-fold CV ROC-AUC on (X, y).
+    """Seeded TPE search of the 5-fold CV objective on (X, y).
 
     Args:
         X: Fit-part features (never validation or test rows).
@@ -91,33 +141,49 @@ def tune(
         categorical: Categorical columns the pipeline uses.
         seed: Seed of the sampler, the folds and the models.
         n_trials: Number of trials.
-        on_trial: Called after each trial with (number, params, cv_auc), e.g.
-            to log a nested MLflow run.
+        on_trial: Called after each trial with (number, params, cv value),
+            e.g. to log a nested MLflow run.
+        objective: "auc" (maximize the CV ROC-AUC) or "cost" (minimize the CV
+            business cost per file).
+        costs: Required by "cost": `cost_fn`, `cost_fp`, `cost_review`,
+            `min_recall`, `max_review_share`.
 
     Returns:
-        (best params, best mean CV ROC-AUC).
+        (best params, best mean CV value: ROC-AUC or cost per file).
 
     Raises:
-        ValueError: If `name` has no search space.
+        ValueError: If `name` has no search space, `objective` is unknown, or
+            "cost" comes without `costs`.
     """
     if name not in SEARCH_SPACES:
         raise ValueError(
             f"no search space for {name!r}, expected {sorted(SEARCH_SPACES)}"
         )
+    if objective not in OBJECTIVES:
+        raise ValueError(
+            f"unknown objective {objective!r}, expected {sorted(OBJECTIVES)}"
+        )
+    if objective == "cost" and costs is None:
+        raise ValueError("the cost objective needs the costs and constraints")
     folds = StratifiedKFold(n_splits=5, shuffle=True, random_state=seed)
     balance = imbalance_params(name, y)
 
-    def objective(trial: optuna.Trial) -> float:
+    def run_trial(trial: optuna.Trial) -> float:
         hp = SEARCH_SPACES[name](trial)
         pipe = build_pipeline(name, numeric, categorical, seed, {**balance, **hp})
-        auc = float(np.mean(cross_val_score(pipe, X, y, cv=folds, scoring="roc_auc")))
+        if objective == "cost" and costs is not None:
+            value = cv_cost_per_file(pipe, X, y, folds, costs)
+        else:
+            scores = cross_val_score(pipe, X, y, cv=folds, scoring="roc_auc")
+            value = float(np.mean(scores))
         if on_trial is not None:
-            on_trial(trial.number, hp, auc)
-        return auc
+            on_trial(trial.number, hp, value)
+        return value
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     study = optuna.create_study(
-        direction="maximize", sampler=optuna.samplers.TPESampler(seed=seed)
+        direction="minimize" if objective == "cost" else "maximize",
+        sampler=optuna.samplers.TPESampler(seed=seed),
     )
-    study.optimize(objective, n_trials=n_trials)
+    study.optimize(run_trial, n_trials=n_trials)
     return dict(study.best_params), float(study.best_value)
