@@ -21,10 +21,15 @@ It chains Achraf's command-line tools as the hand-off describes
    train.parquet replaces the one a bootstrap champion learnt from.
 6. `train` (1 retry), `register` (no retry: each success adds a version),
    `promote` (1 retry on a real error; a refusal is an answer, not an error).
+7. `deploy`, only when promoted (no retry: a switch is not idempotent):
+   `python scripts/deploy_blue_green.py --version <n>` if the script exists
+   (docs/handoff/deploiement-apres-promotion.md). Exit 0 -> deployed; any
+   other code fails the flow (the version stays @champion, deploy it by
+   hand); no script -> not deployed, the flow still succeeds.
 
 The flow never writes to Git or DVC. Status of a run: skipped_same_data,
-bootstrap_pending, already_champion, promoted or kept_champion; the version
-to deploy (if any) is shown in a Prefect markdown artifact.
+bootstrap_pending, already_champion, promoted or kept_champion; a promoted
+run also says whether it was deployed. Both go to a Prefect markdown artifact.
 """
 
 import argparse
@@ -50,9 +55,11 @@ from crediscore.data.refresh import (
 )
 from crediscore.flows import runner
 from crediscore.flows.steps import (
+    DEPLOY_SCRIPT,
     PromotionOutcome,
     RegistryOutcome,
     StepError,
+    deploy_command,
     promote_command,
     promotion_outcome,
     registry_command,
@@ -78,6 +85,7 @@ class TrainingResult:
     train_md5: str
     version: str | None = None
     failed: list[str] = field(default_factory=list)
+    deployed: bool = False
 
 
 def base_training_file(
@@ -202,6 +210,29 @@ def promote(holdout: Path, params_file: Path) -> PromotionOutcome:
     return promotion_outcome(code, decision)
 
 
+@task(retries=0)
+def deploy(version: str) -> bool:
+    """Switch the API to ``crediscore v<version>`` with the Blue/Green script.
+
+    Never retried: a half-done switch is not idempotent.
+
+    Returns:
+        True once switched, False when the script does not exist (yet).
+
+    Raises:
+        StepError: If the script exits with a non-zero code.
+    """
+    if not DEPLOY_SCRIPT.is_file():
+        return False
+    code = runner.run_script(DEPLOY_SCRIPT, deploy_command(version))
+    if code != 0:
+        raise StepError(
+            f"deploy failed with exit code {code}:"
+            f" crediscore v{version} is @champion but not deployed"
+        )
+    return True
+
+
 def result_markdown(result: TrainingResult) -> str:
     """What the training run did, for the Prefect UI."""
     lines = [
@@ -212,6 +243,11 @@ def result_markdown(result: TrainingResult) -> str:
     ]
     if result.status == "promoted":
         lines.append(f"- version to deploy: **crediscore v{result.version}**")
+        lines.append(
+            "- deployed: yes"
+            if result.deployed
+            else "- deployed: no (deploy script missing)"
+        )
     if result.failed:
         lines.append(f"- refused checks: {', '.join(result.failed)}")
     return "\n".join(lines)
@@ -233,8 +269,8 @@ def training_flow(
         refreshed_dir: Where refreshed training files are written.
 
     Returns:
-        The status, the md5 of the training data, the promoted version or the
-        refused checks.
+        The status, the md5 of the training data, the promoted version (and
+        whether it was deployed) or the refused checks.
     """
     params = load_params(params_file)
     params_path = Path(params_file)
@@ -262,7 +298,14 @@ def training_flow(
             holdout = Path(params.data.processed_dir) / HOLDOUT_FILE
             outcome = promote(holdout, params_path)
             status = "promoted" if outcome.promoted else "kept_champion"
-            result = TrainingResult(status, md5, outcome.version, outcome.failed)
+            deployed = False
+            if outcome.promoted:
+                if outcome.version is None:
+                    raise StepError("promoted but promote gave no version to deploy")
+                deployed = deploy(outcome.version)
+            result = TrainingResult(
+                status, md5, outcome.version, outcome.failed, deployed
+            )
     create_markdown_artifact(result_markdown(result), key="crediscore-training")
     return result
 

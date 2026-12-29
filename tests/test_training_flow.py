@@ -41,6 +41,8 @@ class FakeRunner:
         self.logged: list[tuple[Path, str]] = []
         self.downloads: list[str] = []
         self.download_result: Path | None = None
+        self.scripts: list[tuple[Path, list[str]]] = []
+        self.script_code = 0
 
     def _code(self, module: str) -> int:
         codes = self.codes.get(module, [0])
@@ -72,6 +74,10 @@ class FakeRunner:
         self.downloads.append(md5)
         return self.download_result
 
+    def run_script(self, path: Path, args: Sequence[str]) -> int:
+        self.scripts.append((path, list(args)))
+        return self.script_code
+
     def modules(self) -> list[str]:
         return [call[0] for call in self.calls]
 
@@ -90,6 +96,7 @@ def fake(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeRunner:
         "model_version_hash",
         "log_refreshed_file",
         "download_refreshed_file",
+        "run_script",
     ):
         monkeypatch.setattr(runner, name, getattr(fake, name))
     for name in ("sync_data", "train", "promote"):
@@ -374,3 +381,86 @@ def test_a_promotion_retry_that_finds_no_challenger_fails_loudly(
 
 def test_register_is_explicitly_never_retried() -> None:
     assert tf.register.retries == 0
+
+
+# --- deploy after promotion (lot D2) ---------------------------------------
+
+
+def deploy_script() -> Path:
+    script = Path("scripts/deploy_blue_green.py")
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text("", "utf-8")
+    return script
+
+
+def test_a_promoted_version_is_deployed(fake: FakeRunner) -> None:
+    script = deploy_script()
+    fake.decisions = [PROMOTED]
+    result = run()
+    assert result.status == "promoted"
+    assert result.deployed is True
+    assert fake.scripts == [(script, ["--version", "4"])]
+
+
+def test_a_failed_deploy_fails_the_flow_without_retry(fake: FakeRunner) -> None:
+    deploy_script()
+    fake.script_code = 1
+    fake.decisions = [PROMOTED]
+    with pytest.raises(StepError, match="exit code 1.*v4 is @champion"):
+        run()
+    assert len(fake.scripts) == 1
+
+
+def test_deploy_is_explicitly_never_retried() -> None:
+    assert tf.deploy.retries == 0
+
+
+def test_without_the_deploy_script_nothing_is_deployed(fake: FakeRunner) -> None:
+    fake.decisions = [PROMOTED]
+    result = run()
+    assert result.status == "promoted"
+    assert result.deployed is False
+    assert fake.scripts == []
+
+
+def test_a_kept_champion_is_never_deployed(fake: FakeRunner) -> None:
+    deploy_script()
+    fake.codes[PROMOTE] = [1]
+    fake.decisions = [REFUSED]
+    result = run()
+    assert result.status == "kept_champion"
+    assert result.deployed is False
+    assert fake.scripts == []
+
+
+def test_same_data_is_never_deployed(fake: FakeRunner) -> None:
+    deploy_script()
+    fake.hashes["champion"] = train_md5()
+    assert run().status == "skipped_same_data"
+    assert fake.scripts == []
+
+
+def test_already_champion_is_never_deployed(fake: FakeRunner) -> None:
+    deploy_script()
+    fake.codes[REGISTRY] = [3]
+    assert run().status == "already_champion"
+    assert fake.scripts == []
+
+
+def test_a_promotion_without_a_version_fails_before_deploying(
+    fake: FakeRunner,
+) -> None:
+    deploy_script()
+    fake.decisions = [{"promote": True, "failed": []}]
+    with pytest.raises(StepError, match="no version to deploy"):
+        run()
+    assert fake.scripts == []
+
+
+def test_the_result_artifact_says_whether_it_was_deployed() -> None:
+    done = tf.result_markdown(tf.TrainingResult("promoted", "abc", "7", deployed=True))
+    assert "- deployed: yes" in done
+    missing = tf.result_markdown(tf.TrainingResult("promoted", "abc", "7"))
+    assert "- deployed: no (deploy script missing)" in missing
+    kept = tf.result_markdown(tf.TrainingResult("kept_champion", "abc", "8", ["x"]))
+    assert "deployed" not in kept
