@@ -14,16 +14,25 @@ never read here), with a 5-fold stratified CV and
   there; the mean over the folds is minimized. This is what `train` does with
   the validation set, repeated 5 times inside the fit part.
 
-Search spaces (small on purpose, about 25 trials each):
+Search spaces, widened in lot 8 for 60-100 trials (lot 3 used 100-600 trees,
+learning rate from 0.02, 15-127 leaves / depth 3-8, min_child_samples
+20-300, colsample_bytree from 0.5, no subsample or reg_alpha):
 
 | LightGBM | range | XGBoost | range |
 |---|---|---|---|
-| n_estimators | 100-600 | n_estimators | 100-600 |
-| learning_rate | 0.02-0.2 (log) | learning_rate | 0.02-0.2 (log) |
-| num_leaves | 15-127 | max_depth | 3-8 |
-| min_child_samples | 20-300 | min_child_weight | 1-50 (log) |
-| colsample_bytree | 0.5-1.0 | colsample_bytree | 0.5-1.0 |
+| n_estimators | 100-1000 | n_estimators | 100-1000 |
+| learning_rate | 0.01-0.2 (log) | learning_rate | 0.01-0.2 (log) |
+| num_leaves | 8-128 | max_depth | 3-10 |
+| min_child_samples | 20-500 | min_child_weight | 1-50 (log) |
+| subsample | 0.5-1.0 | subsample | 0.5-1.0 |
+| colsample_bytree | 0.3-1.0 | colsample_bytree | 0.3-1.0 |
+| reg_alpha | 1e-3-10 (log) | reg_alpha | 1e-3-10 (log) |
 | reg_lambda | 1e-3-10 (log) | reg_lambda | 1e-3-10 (log) |
+
+A lower learning rate needs more trees; there is no early stopping inside the
+folds (calibration's own CV would need a third split per fold), so
+`n_estimators` stays a searched parameter. LightGBM's `subsample` acts
+because `build_pipeline` sets `subsample_freq=1`.
 
 Entry point: `python -m crediscore.models.train --model lightgbm --tune 25`
 (the best params then go through the normal fit + calibration + thresholds).
@@ -59,24 +68,28 @@ COST_KEYS = ("cost_fn", "cost_fp", "cost_review")
 
 def _lightgbm_space(trial: optuna.Trial) -> dict[str, Any]:
     return {
-        "n_estimators": trial.suggest_int("n_estimators", 100, 600),
-        "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.2, log=True),
-        "num_leaves": trial.suggest_int("num_leaves", 15, 127),
-        "min_child_samples": trial.suggest_int("min_child_samples", 20, 300),
-        "colsample_bytree": trial.suggest_float("colsample_bytree", 0.5, 1.0),
+        "n_estimators": trial.suggest_int("n_estimators", 100, 1000),
+        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.2, log=True),
+        "num_leaves": trial.suggest_int("num_leaves", 8, 128),
+        "min_child_samples": trial.suggest_int("min_child_samples", 20, 500),
+        "subsample": trial.suggest_float("subsample", 0.5, 1.0),
+        "colsample_bytree": trial.suggest_float("colsample_bytree", 0.3, 1.0),
+        "reg_alpha": trial.suggest_float("reg_alpha", 1e-3, 10.0, log=True),
         "reg_lambda": trial.suggest_float("reg_lambda", 1e-3, 10.0, log=True),
     }
 
 
 def _xgboost_space(trial: optuna.Trial) -> dict[str, Any]:
     return {
-        "n_estimators": trial.suggest_int("n_estimators", 100, 600),
-        "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.2, log=True),
-        "max_depth": trial.suggest_int("max_depth", 3, 8),
+        "n_estimators": trial.suggest_int("n_estimators", 100, 1000),
+        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.2, log=True),
+        "max_depth": trial.suggest_int("max_depth", 3, 10),
         "min_child_weight": trial.suggest_float(
             "min_child_weight", 1.0, 50.0, log=True
         ),
-        "colsample_bytree": trial.suggest_float("colsample_bytree", 0.5, 1.0),
+        "subsample": trial.suggest_float("subsample", 0.5, 1.0),
+        "colsample_bytree": trial.suggest_float("colsample_bytree", 0.3, 1.0),
+        "reg_alpha": trial.suggest_float("reg_alpha", 1e-3, 10.0, log=True),
         "reg_lambda": trial.suggest_float("reg_lambda", 1e-3, 10.0, log=True),
     }
 
