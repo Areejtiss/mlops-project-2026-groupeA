@@ -210,3 +210,15 @@ def test_a_vanished_challenger_after_registration_is_an_error(reason: str) -> No
     # answers no_challenger; reading it as a refusal would hide the promotion.
     with pytest.raises(StepError, match="check the registry"):
         promotion_outcome(1, {"promote": False, "failed": [reason]})
+
+
+@pytest.mark.parametrize("failed", ["error", {"error": 1}, 3])
+def test_a_failed_field_that_is_not_a_list_is_an_error(failed: object) -> None:
+    # A string would be read character by character ("e", "r", ...).
+    with pytest.raises(StepError, match="not a list"):
+        promotion_outcome(1, {"promote": False, "failed": failed})
+
+
+def test_a_decision_without_a_version_has_no_version() -> None:
+    outcome = promotion_outcome(1, {"promote": False, "failed": ["cost"]})
+    assert outcome.version is None

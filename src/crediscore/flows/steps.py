@@ -129,14 +129,18 @@ def promotion_outcome(
 
     Raises:
         StepError: On an error, a missing decision, an unexpected exit code,
-            a code that contradicts the decision, or no challenger to judge
+            a code that contradicts the decision, a ``failed`` that is not a
+            list, or no challenger to judge
             (this is only called right after a registration).
     """
     if code not in (0, 1):
         raise StepError(f"promote stopped with exit code {code}")
     if decision is None:
         raise StepError(f"promote exited {code} but wrote no decision file")
-    failed = [str(item) for item in decision.get("failed", [])]
+    raw_failed = decision.get("failed", [])
+    if not isinstance(raw_failed, list):
+        raise StepError(f"promote decision 'failed' is not a list: {raw_failed!r}")
+    failed = [str(item) for item in raw_failed]
     if failed and failed[0] == "error":
         raise StepError("promote failed: " + " ".join(failed[1:]))
     if failed and failed[0] in ("no_challenger", "already_champion"):
