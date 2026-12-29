@@ -68,6 +68,7 @@ crediscore-monitoring (CRON 0 6 * * *, Europe/Paris)
   pas de @champion ? ─────────────► training (amorçage)
   lot le plus récent non traité de data/incoming/ (md5 ∉ processed.json)
   dérive vs test, avec le champion (retry 1)
+  rapport JSON + HTML archivé dans MLflow (crediscore-monitoring, retry 1)
   alert ? ──► crediscore-training(new_batches=[lot])   puis lot marqué traité
 
 crediscore-training (déclenché, 1 exécution à la fois)
