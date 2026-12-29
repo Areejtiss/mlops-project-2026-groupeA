@@ -3,7 +3,7 @@ name: CI
 
 on:
   push:
-    branches: ["main", "dev", "feat/**"]
+    branches: ["main", "dev", "feat/**", "feature/**"]
   pull_request:
     branches: ["main", "dev"]
 
@@ -15,17 +15,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # Poetry must exist before setup-python: its `cache: poetry` calls it.
+      - name: Install Poetry
+        run: pipx install poetry
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: poetry
 
-      - name: Install Poetry
-        run: pip install poetry
-
       - name: Install dependencies
-        run: poetry install --with dev
+        run: |
+          poetry env use python
+          poetry install --with dev
 
       - name: Check formatting
         run: poetry run black --check src tests
