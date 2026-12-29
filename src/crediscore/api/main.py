@@ -1,7 +1,8 @@
 """CrediScore scoring API (plan section 1, contract 3).
 
 Endpoints: `GET /health`, `GET /model-info`, `POST /predict`,
-`POST /predict/batch`, `GET /metrics` (Prometheus). The model is loaded once
+`POST /predict/batch`, `GET /metrics` (Prometheus), and a demo page on
+`/ui` (`/` redirects there). The model is loaded once
 at startup (lifespan) by `crediscore.api.service.load_served_model`; if it
 cannot be loaded, `/health` answers 503 `{"status": "unavailable",
 "model_version": null}` and the scoring endpoints answer 503 with the reason.
@@ -36,7 +37,8 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from crediscore.api.schemas import (
     Application,
@@ -64,6 +66,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_MODEL_URI = "models:/crediscore@champion"
 DEFAULT_PARAMS = "params.yaml"
 DEFAULT_DRIFT_REPORT = "reports/drift/latest.json"
+STATIC_DIR = Path(__file__).resolve().parent / "static"  # demo page, /ui
+
 ENDPOINTS = frozenset(
     {"/health", "/model-info", "/predict", "/predict/batch", "/metrics"}
 )
@@ -225,6 +229,12 @@ def create_app(drift_report: Path | None = None) -> FastAPI:
             media_type="text/plain; version=0.0.4; charset=utf-8",
         )
 
+    @app.get("/", include_in_schema=False)
+    def root() -> RedirectResponse:
+        return RedirectResponse("/ui/")
+
+    # Demo page: a form that calls /predict and shows the SHAP factors.
+    app.mount("/ui", StaticFiles(directory=STATIC_DIR, html=True), name="ui")
     return app
 
 

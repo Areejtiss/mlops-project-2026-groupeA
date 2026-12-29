@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CrediScore Inclusion · démo de scoring</title>
+<style>
+  :root {
+    --ink: #1e2430; --muted: #5b6475; --line: #dfe3ea; --bg: #f5f7fa;
+    --brand: #1f3a5f; --accept: #2e7d5b; --review: #b7791f; --refuse: #b83a3a;
+    --risk-up: #b83a3a; --risk-down: #2e7d5b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 Calibri, "Segoe UI", Arial, sans-serif; color: var(--ink); background: var(--bg); }
+  header { background: var(--brand); color: #fff; padding: 18px 32px; display: flex; align-items: baseline; gap: 24px; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 24px; }
+  header .model { margin-left: auto; font-size: 14px; opacity: .9; }
+  main { display: grid; grid-template-columns: minmax(380px, 1fr) minmax(380px, 1fr); gap: 24px; padding: 24px 32px; max-width: 1280px; margin: 0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 20px 22px; }
+  h2 { margin: 0 0 12px; font-size: 18px; color: var(--brand); }
+  h3 { margin: 18px 0 8px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+  button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid var(--brand); padding: 7px 12px; background: #fff; color: var(--brand); }
+  button.primary { background: var(--brand); color: #fff; padding: 10px 18px; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: wait; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+  label { display: flex; flex-direction: column; font-size: 13px; color: var(--muted); gap: 3px; }
+  input, select { font: inherit; color: var(--ink); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  input.missing { background: #fbfbfc; }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color: var(--brand); font-weight: 600; }
+  .hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+  .actions { margin-top: 18px; display: flex; gap: 12px; align-items: center; }
+  .empty { color: var(--muted); }
+  .verdict { display: flex; align-items: center; gap: 18px; margin: 6px 0 4px; }
+  .badge { font-size: 22px; font-weight: 700; color: #fff; padding: 10px 18px; border-radius: 8px; }
+  .badge.ACCEPTE { background: var(--accept); } .badge.A_ETUDIER { background: var(--review); } .badge.REFUSE { background: var(--refuse); }
+  .proba { font-size: 15px; }
+  .proba strong { font-size: 26px; }
+  .scale { position: relative; height: 14px; border-radius: 7px; margin: 18px 0 6px;
+           background: linear-gradient(90deg, var(--accept) 0 var(--low), var(--review) var(--low) var(--high), var(--refuse) var(--high) 100%); }
+  .scale .cursor { position: absolute; top: -6px; width: 4px; height: 26px; background: var(--ink); border-radius: 2px; transform: translateX(-2px); }
+  .scale-legend { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .factor { display: grid; grid-template-columns: 190px 1fr 70px; gap: 10px; align-items: center; margin: 8px 0; }
+  .factor .name { font-weight: 600; }
+  .factor .name small { display: block; font-weight: 400; color: var(--muted); }
+  .bar-wrap { position: relative; height: 18px; background: #f0f2f6; border-radius: 4px; }
+  .bar-wrap::after { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--muted); }
+  .bar { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; }
+  .bar.up { left: 50%; background: var(--risk-up); } .bar.down { right: 50%; background: var(--risk-down); }
+  .contrib { text-align: right; font-variant-numeric: tabular-nums; }
+  .error { color: var(--refuse); background: #fbecec; border-radius: 6px; padding: 10px 12px; white-space: pre-wrap; }
+  .meta { font-size: 12px; color: var(--muted); margin-top: 16px; }
+  .thin { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: #e8eef7; color: var(--brand); }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 4px 0 24px; }
+  footer a { color: var(--brand); }
+</style>
+</head>
+<body>
+<header>
+  <h1>CrediScore Inclusion</h1>
+  <span>Score de risque explicable, dossiers avec ou sans historique de crédit</span>
+  <span class="model" id="model-info">Modèle : chargement…</span>
+</header>
+
+<main>
+  <section>
+    <h2>Demande de crédit</h2>
+    <div class="presets" id="presets"></div>
+    <p class="hint">Un champ laissé vide est envoyé comme « manquant » : le modèle l'impute, comme en production.</p>
+    <form id="form" autocomplete="off">
+      <h3>Demandeur</h3>
+      <div class="grid" id="g-person"></div>
+      <h3>Crédit demandé</h3>
+      <div class="grid" id="g-loan"></div>
+      <h3>Scores externes et historique</h3>
+      <div class="grid" id="g-history"></div>
+      <details>
+        <summary>Détails avancés (foyer, région, stabilité, documents)</summary>
+        <div class="grid" id="g-advanced" style="margin-top:10px"></div>
+      </details>
+      <div class="actions">
+        <button type="submit" class="primary" id="submit">Évaluer le dossier</button>
+        <span id="latency" class="hint"></span>
+      </div>
+    </form>
+  </section>
+
+  <section>
+    <h2>Décision</h2>
+    <div id="result"><p class="empty">Choisissez un profil type ou remplissez le formulaire, puis « Évaluer le dossier ».</p></div>
+  </section>
+</main>
+<footer>
+  API : <a href="../docs">documentation Swagger</a> · <a href="../model-info">/model-info</a> · <a href="../metrics">/metrics</a>
+</footer>
+
+<script>
+// Raw fields of POST /predict (contract 2, section 9). Ages and seniority are
+// typed in years and sent as DAYS_* (negative day counts), like the raw data.
+const DAYS = 365.25;
+const FIELDS = [
+  // [name, label, group, type, extra]
+  ["AGE", "Âge (ans)", "person", "years", {to: "DAYS_BIRTH"}],
+  ["EMPLOYED", "Ancienneté dans l'emploi (ans)", "person", "years", {to: "DAYS_EMPLOYED", hint: "vide = sans emploi"}],
+  ["NAME_INCOME_TYPE", "Type de revenu", "person", "select", {options: ["Working", "Commercial associate", "Pensioner", "State servant", "Unemployed", "Student", "Businessman", "Maternity leave"]}],
+  ["OCCUPATION_TYPE", "Profession", "person", "select", {options: ["Laborers", "Sales staff", "Core staff", "Managers", "Drivers", "High skill tech staff", "Accountants", "Medicine staff", "Security staff", "Cooking staff", "Cleaning staff", "Private service staff", "Low-skill Laborers", "Waiters/barmen staff", "Secretaries", "Realty agents", "HR staff", "IT staff"]}],
+  ["NAME_EDUCATION_TYPE", "Études", "person", "select", {options: ["Secondary / secondary special", "Higher education", "Incomplete higher", "Lower secondary", "Academic degree"]}],
+  ["NAME_FAMILY_STATUS", "Situation familiale", "person", "select", {options: ["Married", "Single / not married", "Civil marriage", "Separated", "Widow"]}],
+  ["NAME_HOUSING_TYPE", "Logement", "person", "select", {options: ["House / apartment", "With parents", "Municipal apartment", "Rented apartment", "Office apartment", "Co-op apartment"]}],
+  ["ORGANIZATION_TYPE", "Secteur de l'employeur", "person", "select", {options: ["Business Entity Type 3", "Self-employed", "Other", "Medicine", "Business Entity Type 2", "Government", "School", "Trade: type 7", "Kindergarten", "Construction", "XNA"]}],
+  ["AMT_INCOME_TOTAL", "Revenu annuel", "loan", "number", {}],
+  ["AMT_CREDIT", "Montant du crédit", "loan", "number", {}],
+  ["AMT_ANNUITY", "Annuité", "loan", "number", {}],
+  ["AMT_GOODS_PRICE", "Prix du bien financé", "loan", "number", {}],
+  ["NAME_CONTRACT_TYPE", "Type de contrat", "loan", "select", {options: ["Cash loans", "Revolving loans"]}],
+  ["NAME_TYPE_SUITE", "Accompagné de", "loan", "select", {options: ["Unaccompanied", "Family", "Spouse, partner", "Children", "Other_B", "Other_A", "Group of people"]}],
+  ["EXT_SOURCE_1", "Score externe 1 (0-1)", "history", "number", {step: "0.01"}],
+  ["EXT_SOURCE_2", "Score externe 2 (0-1)", "history", "number", {step: "0.01"}],
+  ["EXT_SOURCE_3", "Score externe 3 (0-1)", "history", "number", {step: "0.01"}],
+  ["AMT_REQ_CREDIT_BUREAU_YEAR", "Demandes au bureau de crédit (12 mois)", "history", "number", {}],
+  ["FLAG_OWN_CAR", "Possède une voiture", "advanced", "select", {options: ["Y", "N"]}],
+  ["FLAG_OWN_REALTY", "Possède un logement", "advanced", "select", {options: ["Y", "N"]}],
+  ["CNT_CHILDREN", "Enfants", "advanced", "number", {}],
+  ["CNT_FAM_MEMBERS", "Membres du foyer", "advanced", "number", {}],
+  ["REGION_POPULATION_RELATIVE", "Densité de la région (0-0,07)", "advanced", "number", {step: "0.001"}],
+  ["REGION_RATING_CLIENT_W_CITY", "Note de la région (1-3)", "advanced", "number", {}],
+  ["DAYS_REGISTRATION", "Jours depuis l'enregistrement (négatif)", "advanced", "number", {}],
+  ["DAYS_ID_PUBLISH", "Jours depuis la pièce d'identité (négatif)", "advanced", "number", {}],
+  ["DAYS_LAST_PHONE_CHANGE", "Jours depuis le changement de téléphone (négatif)", "advanced", "number", {}],
+  ["REG_CITY_NOT_WORK_CITY", "Ville d'adresse ≠ ville de travail (0/1)", "advanced", "number", {}],
+  ["LIVE_CITY_NOT_WORK_CITY", "Ville de vie ≠ ville de travail (0/1)", "advanced", "number", {}],
+  ["FLAG_WORK_PHONE", "Téléphone professionnel (0/1)", "advanced", "number", {}],
+  ["FLAG_PHONE", "Téléphone fixe (0/1)", "advanced", "number", {}],
+  ["FLAG_DOCUMENT_3", "Document 3 fourni (0/1)", "advanced", "number", {}],
+  ["OBS_30_CNT_SOCIAL_CIRCLE", "Entourage observé (30 j)", "advanced", "number", {}],
+  ["DEF_30_CNT_SOCIAL_CIRCLE", "Entourage en défaut (30 j)", "advanced", "number", {}],
+  ["TOTALAREA_MODE", "Surface du logement (normalisée)", "advanced", "number", {step: "0.01"}],
+];
+
+const LABELS = {
+  AGE_YEARS: "Âge", EMPLOYED_YEARS: "Ancienneté", DAYS_EMPLOYED_ANOM: "Sans emploi déclaré",
+  ANNUITY_INCOME_RATIO: "Annuité / revenu", CREDIT_INCOME_RATIO: "Crédit / revenu", CREDIT_TERM: "Annuité / crédit",
+  EXT_SOURCE_MISSING_COUNT: "Scores externes manquants", IS_THIN_FILE: "Dossier sans historique",
+};
+for (const [name, label] of FIELDS) LABELS[name] = label.replace(/ \(.*\)$/, "");
+
+const COMMON = {NAME_CONTRACT_TYPE: "Cash loans", NAME_TYPE_SUITE: "Unaccompanied", REGION_POPULATION_RELATIVE: 0.02,
+  REGION_RATING_CLIENT_W_CITY: 2, DAYS_ID_PUBLISH: -2800, DAYS_LAST_PHONE_CHANGE: -900, REG_CITY_NOT_WORK_CITY: 0,
+  LIVE_CITY_NOT_WORK_CITY: 0, FLAG_WORK_PHONE: 0, FLAG_PHONE: 1, FLAG_DOCUMENT_3: 1, OBS_30_CNT_SOCIAL_CIRCLE: 1,
+  DEF_30_CNT_SOCIAL_CIRCLE: 0, TOTALAREA_MODE: 0.07};
+const PRESETS = {
+  "Dossier solide": {...COMMON, AGE: 46, EMPLOYED: 12, NAME_INCOME_TYPE: "State servant", OCCUPATION_TYPE: "Managers",
+    NAME_EDUCATION_TYPE: "Higher education", NAME_FAMILY_STATUS: "Married", NAME_HOUSING_TYPE: "House / apartment",
+    ORGANIZATION_TYPE: "Government", AMT_INCOME_TOTAL: 270000, AMT_CREDIT: 450000, AMT_ANNUITY: 22500, AMT_GOODS_PRICE: 405000,
+    EXT_SOURCE_1: 0.72, EXT_SOURCE_2: 0.71, EXT_SOURCE_3: 0.69, AMT_REQ_CREDIT_BUREAU_YEAR: 1, FLAG_OWN_CAR: "Y",
+    FLAG_OWN_REALTY: "Y", CNT_CHILDREN: 1, CNT_FAM_MEMBERS: 3, DAYS_REGISTRATION: -6000, REGION_RATING_CLIENT_W_CITY: 1},
+  "Jeune sans historique": {...COMMON, AGE: 23, EMPLOYED: 1.5, NAME_INCOME_TYPE: "Working", OCCUPATION_TYPE: "Sales staff",
+    NAME_EDUCATION_TYPE: "Secondary / secondary special", NAME_FAMILY_STATUS: "Single / not married", NAME_HOUSING_TYPE: "With parents",
+    ORGANIZATION_TYPE: "Business Entity Type 3", AMT_INCOME_TOTAL: 112500, AMT_CREDIT: 180000, AMT_ANNUITY: 9000, AMT_GOODS_PRICE: 157500,
+    EXT_SOURCE_1: null, EXT_SOURCE_2: 0.58, EXT_SOURCE_3: null, AMT_REQ_CREDIT_BUREAU_YEAR: null, FLAG_OWN_CAR: "N",
+    FLAG_OWN_REALTY: "N", CNT_CHILDREN: 0, CNT_FAM_MEMBERS: 1, DAYS_REGISTRATION: -1200, DAYS_LAST_PHONE_CHANGE: -300},
+  "Profil risqué": {...COMMON, AGE: 28, EMPLOYED: 0.4, NAME_INCOME_TYPE: "Working", OCCUPATION_TYPE: "Low-skill Laborers",
+    NAME_EDUCATION_TYPE: "Lower secondary", NAME_FAMILY_STATUS: "Civil marriage", NAME_HOUSING_TYPE: "Rented apartment",
+    ORGANIZATION_TYPE: "Self-employed", AMT_INCOME_TOTAL: 90000, AMT_CREDIT: 900000, AMT_ANNUITY: 45000, AMT_GOODS_PRICE: 810000,
+    EXT_SOURCE_1: 0.12, EXT_SOURCE_2: 0.15, EXT_SOURCE_3: null, AMT_REQ_CREDIT_BUREAU_YEAR: 5, FLAG_OWN_CAR: "N",
+    FLAG_OWN_REALTY: "N", CNT_CHILDREN: 2, CNT_FAM_MEMBERS: 4, DAYS_REGISTRATION: -400, DAYS_LAST_PHONE_CHANGE: -20,
+    REGION_RATING_CLIENT_W_CITY: 3, DEF_30_CNT_SOCIAL_CIRCLE: 2, REG_CITY_NOT_WORK_CITY: 1, FLAG_DOCUMENT_3: 0},
+};
+
+const DECISIONS = {ACCEPTE: "Accepté", A_ETUDIER: "À étudier", REFUSE: "Refusé"};
+const $ = (id) => document.getElementById(id);
+const fmt = (v, d = 2) => Number(v).toLocaleString("fr-FR", {maximumFractionDigits: d});
+// Registry versions are numbers ("v3"); a local model is "local".
+const ver = (v) => (/^\d+$/.test(String(v)) ? "v" + v : String(v));
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+
+function buildForm() {
+  for (const [name, label, group, type, extra] of FIELDS) {
+    const wrap = document.createElement("label");
+    wrap.textContent = label;
+    let input;
+    if (type === "select") {
+      input = document.createElement("select");
+      input.append(new Option("— manquant —", ""));
+      for (const o of extra.options) input.append(new Option(o, o));
+    } else {
+      input = document.createElement("input");
+      input.type = "number";
+      input.step = extra.step || "any";
+      input.placeholder = extra.hint || "manquant";
+    }
+    input.id = "f-" + name;
+    wrap.append(input);
+    $("g-" + group).append(wrap);
+  }
+  for (const name of Object.keys(PRESETS)) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = name;
+    b.onclick = () => { fill(PRESETS[name]); submit(); };
+    $("presets").append(b);
+  }
+}
+
+function fill(values) {
+  for (const [name] of FIELDS) {
+    const v = values[name];
+    $("f-" + name).value = v === null || v === undefined ? "" : v;
+  }
+}
+
+function payload() {
+  const body = {};
+  for (const [name, , , type, extra] of FIELDS) {
+    const raw = $("f-" + name).value.trim();
+    if (type === "years") {
+      // Empty seniority = no job: the raw data's sentinel 365243 days.
+      if (raw === "") body[extra.to] = name === "EMPLOYED" ? 365243 : null;
+      else body[extra.to] = -Math.round(Number(raw) * DAYS);
+    } else if (type === "select") {
+      body[name] = raw === "" ? null : raw;
+    } else {
+      body[name] = raw === "" ? null : Number(raw);
+    }
+  }
+  return body;
+}
+
+function isThin(body) {
+  const missing = ["EXT_SOURCE_1", "EXT_SOURCE_2", "EXT_SOURCE_3"].filter((k) => body[k] === null).length;
+  return missing >= 2 || body.AMT_REQ_CREDIT_BUREAU_YEAR === null || body.AMT_REQ_CREDIT_BUREAU_YEAR === 0;
+}
+
+function render(res, body, ms) {
+  const low = res.threshold_low, high = res.threshold_high;
+  // Probabilities live in a narrow band: the scale spans 0 to max(0.4, 2*high).
+  const span = Math.max(0.4, 2 * high, res.proba * 1.1);
+  const pct = (p) => Math.min(100, (100 * p) / span).toFixed(1) + "%";
+  const maxAbs = Math.max(...res.top_factors.map((f) => Math.abs(f.contribution)), 1e-9);
+  const unit = res.shap_unit === "probability" ? "probabilité" : "log-odds";
+  const factors = res.top_factors.map((f) => {
+    const w = (50 * Math.abs(f.contribution)) / maxAbs;
+    const dir = f.contribution > 0 ? "up" : "down";
+    const value = f.value === null ? "manquant" : typeof f.value === "number" ? fmt(f.value) : esc(f.value);
+    return `<div class="factor"><div class="name">${esc(LABELS[f.feature] || f.feature)}<small>${esc(f.feature)} = ${value}</small></div>
+      <div class="bar-wrap"><div class="bar ${dir}" style="width:${w}%"></div></div>
+      <div class="contrib">${f.contribution > 0 ? "+" : ""}${fmt(f.contribution, 3)}</div></div>`;
+  }).join("");
+  $("result").innerHTML = `
+    <div class="verdict"><span class="badge ${res.decision}">${DECISIONS[res.decision] || res.decision}</span>
+      <span class="proba">Probabilité de défaut<br><strong>${fmt(100 * res.proba, 1)} %</strong></span>
+      ${isThin(body) ? '<span class="thin">dossier sans historique</span>' : ""}</div>
+    <div class="scale" style="--low:${pct(low)};--high:${pct(high)}"><div class="cursor" style="left:${pct(res.proba)}"></div></div>
+    <div class="scale-legend"><span>0 %</span><span>accepté &lt; ${fmt(100 * low, 1)} % ≤ à étudier &lt; ${fmt(100 * high, 1)} % ≤ refusé</span><span>${fmt(100 * span, 0)} %</span></div>
+    <h3>Pourquoi ? Les 3 facteurs qui pèsent le plus (SHAP)</h3>
+    ${factors}
+    <p class="hint">Rouge : augmente le risque ; vert : le diminue. Contributions en ${unit}, sur le modèle non calibré (contrat 2, §6).</p>
+    <p class="meta">crediscore ${esc(ver(res.model_version))} · réponse en ${fmt(ms, 0)} ms</p>`;
+}
+
+async function submit() {
+  const body = payload();
+  $("submit").disabled = true;
+  const t0 = performance.now();
+  try {
+    const r = await fetch("../predict", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const ms = performance.now() - t0;
+    const data = await r.json();
+    if (!r.ok) throw new Error(`${r.status} : ${JSON.stringify(data.detail ?? data, null, 1)}`);
+    render(data, body, ms);
+    $("latency").textContent = "";
+  } catch (e) {
+    $("result").innerHTML = `<div class="error">Erreur de l'API\n${esc(e.message)}</div>`;
+  } finally {
+    $("submit").disabled = false;
+  }
+}
+
+async function loadModelInfo() {
+  try {
+    const r = await fetch("../model-info");
+    const m = await r.json();
+    $("model-info").textContent = r.ok
+      ? `Modèle : ${m.model_name} ${ver(m.model_version)} · seuils ${fmt(m.threshold_low, 3)} / ${fmt(m.threshold_high, 3)}`
+      : "Modèle indisponible";
+  } catch { $("model-info").textContent = "API injoignable"; }
+}
+
+buildForm();
+$("form").onsubmit = (e) => { e.preventDefault(); submit(); };
+loadModelInfo();
+// Deep link for the demo: /ui/#Profil%20risqué fills and scores that profile.
+const linked = decodeURIComponent(location.hash.slice(1));
+if (PRESETS[linked]) { fill(PRESETS[linked]); submit(); }
+</script>
+</body>
+</html>
