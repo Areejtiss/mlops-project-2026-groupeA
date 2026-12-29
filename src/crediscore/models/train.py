@@ -10,6 +10,8 @@ signature, contract 2) and tags. The model is NOT registered here
 
 `--tune N` first runs N Optuna trials on the fit part (`crediscore.models.tune`,
 each trial a nested MLflow run), then fits the best params as above.
+`--objective cost` (with `--tune`) tunes on the CV business cost per file
+instead of the CV ROC-AUC (lot 8).
 `--model-params FILE` fixes the hyperparameters instead (e.g. the
 `model_params.json` of a tuned run). `--exclude COL` keeps COL in the input
 but out of the model and requires `--experiment NAME`, which tags the run
@@ -23,6 +25,8 @@ Usage:
     poetry run python -m crediscore.models.train --model logreg
     poetry run python -m crediscore.models.train --model lightgbm --output-dir models
     poetry run python -m crediscore.models.train --model xgboost --tune 25
+    poetry run python -m crediscore.models.train --model lightgbm --tune 80
+        --objective cost                                (one line)
     poetry run python -m crediscore.models.train --model lightgbm --exclude AGE_YEARS
         --experiment no_age --model-params models/model_params.json   (one line)
     # CML mode: train on a small file (split internally), also write roc.png
@@ -34,6 +38,7 @@ Defaults: --train data/processed/train.parquet, --params params.yaml.
 
 import argparse
 import contextlib
+import functools
 import hashlib
 import io
 import json
@@ -83,7 +88,12 @@ from crediscore.models.threshold import (  # noqa: E402
     optimize_thresholds,
     zone_metrics,
 )
-from crediscore.models.tune import SEARCH_SPACES, TrialCallback, tune  # noqa: E402
+from crediscore.models.tune import (  # noqa: E402
+    OBJECTIVES,
+    SEARCH_SPACES,
+    TrialCallback,
+    tune,
+)
 
 EXPERIMENT = "crediscore"
 # Unit of the SHAP contributions of each model (contract 2 section 6).
@@ -304,10 +314,11 @@ def log_to_mlflow(
         }
     )
     if metrics["tune_trials"]:
+        metric = OBJECTIVES[metrics["tune_objective"]]
         mlflow.log_params(
-            {"tune_trials": metrics["tune_trials"], "tune_objective": "cv5_roc_auc"}
+            {"tune_trials": metrics["tune_trials"], "tune_objective": f"cv5_{metric}"}
         )
-        mlflow.log_metric("best_cv_roc_auc", metrics["best_cv_roc_auc"])
+        mlflow.log_metric(f"best_cv_{metric}", metrics[f"best_cv_{metric}"])
     mlflow.log_metrics({f"val_{k}": v for k, v in metrics["val"].items()})
     mlflow.log_metric(
         "val_accept_all_cost_per_file", metrics["accept_all_cost_per_file"]
@@ -332,12 +343,14 @@ def log_to_mlflow(
     return str(run.info.run_id)
 
 
-def log_trial(number: int, hp: dict[str, Any], cv_auc: float) -> None:
+def log_trial(
+    number: int, hp: dict[str, Any], value: float, metric: str = "cv_roc_auc"
+) -> None:
     """Log one Optuna trial as a nested run of the active run."""
     with mlflow.start_run(run_name=f"trial-{number}", nested=True):
         mlflow.set_tag("trial", str(number))
         mlflow.log_params(hp)
-        mlflow.log_metric("cv_roc_auc", cv_auc)
+        mlflow.log_metric(metric, value)
 
 
 def train(
@@ -349,6 +362,7 @@ def train(
     exclude: tuple[str, ...] = (),
     n_trials: int = 0,
     on_trial: TrialCallback | None = None,
+    objective: str = "auc",
 ) -> dict[str, Any]:
     """Split, (tune,) fit, calibrate and optimize the thresholds. No I/O.
 
@@ -361,6 +375,7 @@ def train(
         n_trials: If > 0, Optuna trials on the fit part; the best params are
             merged over `model_params`.
         on_trial: Passed to `tune` (e.g. `log_trial`).
+        objective: Tuning objective, "auc" or "cost" (`tune`).
 
     Returns:
         model, thresholds (dict), metrics (dict, with the `model_params`
@@ -377,6 +392,11 @@ def train(
     X_val, y_val = prepare_xy(val, params)
     hp = dict(model_params or {})
     best_cv = None
+    costs = {
+        "cost_fn": params.cost.cost_fn,
+        "cost_fp": params.cost.cost_fp,
+        "cost_review": params.cost.cost_review,
+    }
     if n_trials > 0:
         best, best_cv = tune(
             X_fit,
@@ -387,15 +407,16 @@ def train(
             seed=params.data.random_state,
             n_trials=n_trials,
             on_trial=on_trial,
+            objective=objective,
+            costs={
+                **costs,
+                "min_recall": params.threshold.min_recall,
+                "max_review_share": params.threshold.max_review_share,
+            },
         )
         hp.update(best)
     model = fit_model(X_fit, y_fit, name, params, numeric=numeric, model_params=hp)
     proba = model.predict_proba(X_val)[:, 1]
-    costs = {
-        "cost_fn": params.cost.cost_fn,
-        "cost_fp": params.cost.cost_fp,
-        "cost_review": params.cost.cost_review,
-    }
     low, high = optimize_thresholds(
         y_val,
         proba,
@@ -418,7 +439,8 @@ def train(
         "model_params": hp,
         "excluded_features": list(exclude),
         "tune_trials": n_trials,
-        "best_cv_roc_auc": best_cv,
+        "tune_objective": objective,
+        f"best_cv_{OBJECTIVES[objective]}": best_cv,
     }
     return {
         "model": model,
@@ -448,6 +470,12 @@ def main(argv: list[str] | None = None) -> None:
         "--tune", type=int, default=0, metavar="N", help="Optuna trials (L3-2)"
     )
     parser.add_argument(
+        "--objective",
+        choices=sorted(OBJECTIVES),
+        default="auc",
+        help="tuning objective: CV ROC-AUC or CV business cost per file",
+    )
+    parser.add_argument(
         "--model-params", type=Path, default=None, help="JSON hyperparameters"
     )
     parser.add_argument(
@@ -462,6 +490,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.exclude and not args.experiment:
         # A run without some features is a measurement, never a candidate.
         parser.error("--exclude needs --experiment (e.g. --experiment no_age)")
+    if args.objective != "auc" and not args.tune:
+        parser.error("--objective needs --tune")
     if args.tune and args.model not in SEARCH_SPACES:
         parser.error(f"--tune: no search space for {args.model}")
     # MLflow prints an emoji: a redirected Windows console (cp1252) would crash.
@@ -488,7 +518,12 @@ def main(argv: list[str] | None = None) -> None:
             model_params=model_params,
             exclude=tuple(args.exclude),
             n_trials=args.tune,
-            on_trial=log_trial if tracking else None,
+            on_trial=(
+                functools.partial(log_trial, metric=f"cv_{OBJECTIVES[args.objective]}")
+                if tracking
+                else None
+            ),
+            objective=args.objective,
         )
         th, metrics = result["thresholds"], result["metrics"]
         y_val, proba = result["y_val"], result["proba_val"]
