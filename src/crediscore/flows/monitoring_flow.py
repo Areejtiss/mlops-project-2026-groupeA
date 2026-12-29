@@ -15,6 +15,9 @@ Scheduled every morning (prefect.yaml). One run:
 3. `detect_drift` (1 retry: loading the champion from MLflow can fail
    once): Achraf's drift CLI against the test set, with the champion so the
    AUC drop is measured. Its `alert` key (contract 4) is the only decision.
+   `archive_drift_report` (1 retry) then keeps the timestamped JSON and HTML
+   report in MLflow (experiment `crediscore-monitoring`, tags alert, batch,
+   drift_share), before any trigger.
 4. Alert: trigger the training flow with the batch as new data, through the
    `crediscore-training` deployment (production), as a subflow (local demo,
    no server) or not at all. The batch is marked processed once the drift
@@ -87,6 +90,31 @@ def latest_html(out_dir: Path) -> Path | None:
     """The newest HTML drift report (timestamped by the drift CLI)."""
     reports = sorted(out_dir.glob("*.html"), key=lambda p: p.stat().st_mtime)
     return reports[-1] if reports else None
+
+
+def drift_report_files(out_dir: Path) -> list[Path]:
+    """The JSON and HTML of the newest drift report, to archive.
+
+    Raises:
+        StepError: If there is no HTML report (the drift CLI always writes one).
+    """
+    html = latest_html(out_dir)
+    if html is None:
+        raise StepError(f"no HTML drift report in {out_dir}")
+    report = html.with_suffix(".json")
+    return [report if report.is_file() else out_dir / "latest.json", html]
+
+
+@task(retries=1, retry_delay_seconds=10)
+def archive_drift_report(current: Path) -> None:
+    """Keep the newest drift report in MLflow (S6: archived HTML reports)."""
+    report = json.loads((DRIFT_DIR / "latest.json").read_text("utf-8"))
+    tags = {
+        "alert": str(read_alert(report)).lower(),
+        "batch": str(current),
+        "drift_share": str(report.get("drift_share")),
+    }
+    runner.log_drift_report(drift_report_files(DRIFT_DIR), tags)
 
 
 @task(retries=1, retry_delay_seconds=10)
@@ -175,6 +203,7 @@ def monitoring_flow(
             return "no_new_batch"
         batch, md5 = picked
     alert = detect_drift(batch, REFERENCE, with_model, key_features, Path(params_file))
+    archive_drift_report(batch)
     if alert:
         status = trigger_training(
             trigger, [str(batch)] if retrain_on_batch else [], params_file
