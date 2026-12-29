@@ -40,3 +40,20 @@ jobs:
 
       - name: Run tests with coverage
         run: poetry run pytest --cov=crediscore --cov-report=term-missing
+
+  docker:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # hashFiles is only evaluated after checkout, so the guard sits on the
+      # step: the job stays green until the Dockerfile lands (lot E2).
+      - name: Build the API image (no push)
+        if: hashFiles('Dockerfile') != ''
+        run: docker build -t crediscore-api .
+
+      - name: No Dockerfile yet
+        if: hashFiles('Dockerfile') == ''
+        run: echo "No Dockerfile in the repository, image build skipped."
