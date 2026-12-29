@@ -1,0 +1,91 @@
+name: CML report
+
+on:
+  pull_request:
+    branches: ["main", "dev"]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Poetry must exist before setup-python: its `cache: poetry` calls it.
+      - name: Install Poetry
+        run: pipx install poetry
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: poetry
+
+      - name: Install dependencies
+        run: |
+          poetry env use python
+          poetry install --with dev
+
+      # The report must still be posted when tests fail, hence the `|| true`;
+      # the CI workflow is the gate.
+      - name: Run tests with coverage
+        run: >-
+          poetry run pytest -q
+          --cov=crediscore
+          --cov-report=term
+          --cov-report=xml
+          | tee pytest.txt || true
+
+      - name: Build the Markdown report
+        shell: python
+        run: |
+          import json
+          import pathlib
+          import xml.etree.ElementTree as ET
+
+          lines = ["## CrediScore: rapport CML", ""]
+          metrics_file = pathlib.Path("reports/metrics.json")
+          if metrics_file.exists():
+              model = json.loads(metrics_file.read_text(encoding="utf-8")).get("model", {})
+              thin = model.get("thin_file", {})
+              gender = model.get("fairness", {}).get("gender", {})
+              rows = [
+                  ("ROC-AUC", model.get("roc_auc"), ">= 0.75"),
+                  ("PR-AUC", model.get("pr_auc"), ">= 0.25"),
+                  ("Brier", model.get("brier"), "<= 0.07"),
+                  ("Recall (classe 1)", model.get("recall"), ">= 0.65"),
+                  ("Coût métier / dossier", model.get("cost_per_file"), "-15 % vs LogReg"),
+                  ("Bons payeurs acceptés / scorecard", thin.get("good_payers_accepted_ratio"), "x2"),
+                  ("Écart d'acceptation genre (pts)", gender.get("raw_gap_pts"), "<= 10"),
+              ]
+              lines += ["### KPI (`reports/metrics.json`)", "",
+                        "| KPI | Valeur | Cible |", "|---|---|---|"]
+              for name, value, target in rows:
+                  shown = f"{value:.4f}" if isinstance(value, (int, float)) else "n/a"
+                  lines.append(f"| {name} | {shown} | {target} |")
+          else:
+              lines.append("`reports/metrics.json` absent : pas de tableau de KPI.")
+          lines.append("")
+
+          coverage_file = pathlib.Path("coverage.xml")
+          if coverage_file.exists():
+              rate = float(ET.parse(coverage_file).getroot().get("line-rate", 0))
+              lines.append(f"### Couverture des tests : **{rate * 100:.1f} %** (seuil 75 %)")
+          else:
+              lines.append("### Couverture des tests : coverage.xml absent (tests en échec ?)")
+          tail = pathlib.Path("pytest.txt").read_text(encoding="utf-8").strip().splitlines()[-1:]
+          if tail:
+              lines += ["", f"Résultat pytest : `{tail[0]}`"]
+          pathlib.Path("report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+      - uses: iterative/setup-cml@v2
+
+      - name: Post the report on the pull request
+        env:
+          REPO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: cml comment create report.md
