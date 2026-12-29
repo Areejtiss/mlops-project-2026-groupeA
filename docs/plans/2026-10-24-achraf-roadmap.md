@@ -6,7 +6,7 @@
 
 - **Base read:** branch `dev` = `main` = `0de3860` (2026-10-11); `origin/feat/iyed-serving-cicd` = `91e5e1b` (2026-10-24, CI only, not merged).
 - **Owner:** Achraf Gharbi. **Written:** 2026-10-24.
-- **Status:** v2. Plan review on 2026-10-24 gave "ready with corrections"; all 4 blocking and 10 important corrections are applied below. Decisions taken 2026-10-24 (section 2). Lot 0 done 2026-10-24 (Python 3.11.9, Poetry 2.5.1, 22 tests green, MinIO up, raw data md5-verified and pushed). Lot 1 implemented 2026-10-24 (see "Lot 1 progress"); review corrections applied 2026-10-25; awaiting team approval of contracts 2/3. D5 decided 2026-10-25 (section 2), age rule anchored to the baseline the same day. Lot 2 implemented 2026-10-25 (see "Lot 2 progress"); `dvc.yaml` train stage deferred until Areej's pipeline exists. Lot 3 implemented 2026-11-24 (see "Lot 3 progress"): champion LightGBM v1 registered; test ROC-AUC, PR-AUC and the −15 % cost KPI missed, reported with their gaps.  Lot 4 implemented 2026-11-24 (see "Lot 4 progress"), with the promotion gate made relative (L4-1). Lots 6 and 7 implemented 2026-11-25 (see "Lot 6 progress", "Lot 7 progress"); Prefect wiring is Areej's.
+- **Status:** v2. Plan review on 2026-10-24 gave "ready with corrections"; all 4 blocking and 10 important corrections are applied below. Decisions taken 2026-10-24 (section 2). Lot 0 done 2026-10-24 (Python 3.11.9, Poetry 2.5.1, 22 tests green, MinIO up, raw data md5-verified and pushed). Lot 1 implemented 2026-10-24 (see "Lot 1 progress"); review corrections applied 2026-10-25; awaiting team approval of contracts 2/3. D5 decided 2026-10-25 (section 2), age rule anchored to the baseline the same day. Lot 2 implemented 2026-10-25 (see "Lot 2 progress"); `dvc.yaml` train stage deferred until Areej's pipeline exists. Lot 3 implemented 2026-11-24 (see "Lot 3 progress"): champion LightGBM v1 registered; test ROC-AUC, PR-AUC and the −15 % cost KPI missed, reported with their gaps.  Lot 4 implemented 2026-11-24 (see "Lot 4 progress"), with the promotion gate made relative (L4-1). Lots 6 and 7 implemented 2026-11-25 (see "Lot 6 progress", "Lot 7 progress"); Prefect wiring is Areej's. Lot 8 implemented 2026-12-29 (see "Lot 8 progress"): cost-objective tuning did not beat the champion on validation, so it stays; the three targets are still missed; bureau features proposed to the team.
 - **Integration with `dev` (2026-11-24).** The three branches are rebased onto `origin/dev` = `3ed70dc` (Areej's PR #2, DVC pipeline, and PR #3, drift simulator). Consequences:
   - **D2:** Areej's `crediscore.data.featurize` (`fix_days_employed` then `add_derived_features`) is THE shared function; our `data/features.py` is removed. Its float64 cast of the raw inputs (one-row requests with `None`) is ported into her file, in a commit for her review.
   - **D10:** her merged thin-file definition is adopted (at least 2 of 3 `EXT_SOURCE` missing, or `AMT_REQ_CREDIT_BUREAU_YEAR` NaN or 0): 39.7 % of the real train split, against 11.9 % for our old stand-in.
@@ -790,6 +790,45 @@ Stop point: a short review before it is wired into Prefect.
 - Nothing is registered or promoted here: the candidate run ids are left for the real promotion cycle.
 
 **Stopping rule.** One study per model at the budget above, seed 42; no re-tuning with another seed or budget after looking at validation (a re-run only if a bug is found, and then said). The test split is read once, by `evaluate`, for the chosen config. Whatever it shows is reported as met or missed with its gap; there is no second attempt on test. If no candidate wins, the champion stays and the lot says so.
+
+**Lot 8 progress (2026-12-29):**
+- [x] Plan block (`0e466b7`).
+- [x] Lever 1, cost objective: tests `41df0be`, `96c6126`, code `456c59e` (`tune`); tests `a07baad`, code `c5808c2` (`train --objective cost`). `auc` stays the default.
+- [x] Lever 2, wider search spaces: test `249967d`, code `e71c1da` (documented in `tune.py`).
+- [x] Lever 3, bureau prototype: notebook `08fe8a8`, French proposal `de45934` (`docs/proposals/2026-12-29-features-bureau.md`).
+- [x] Own mutation check, survivors covered (`acc6b29`, `bbaf89d`); relock of `train` / `evaluate` (`7d173fa`).
+- [ ] Independent review of this plan block and adversarial review of the lot: not done in this session.
+
+**Budget change (decided before any validation result was read):** the machine was shared with another session's mutation campaigns, and a cost trial took 1.5–3 min instead of the ~30 s measured alone. XGBoost was the "if time allows" candidate: its study was stopped after 1 trial and its parent run `9ac781ae…` marked `KILLED` (the registry only reads `FINISHED` runs). LightGBM kept its full 80 trials.
+
+**Validation (16 000 rows carved from `train.parquet` md5 `d0178dc…`; test not read for selection), experiment `crediscore`:**
+
+| Candidate | ROC-AUC | PR-AUC | Brier | Recall (D8) | Review | Cost/file | Run id |
+|---|---|---|---|---|---|---|---|
+| (a) champion config, retrained | **0.7670** | 0.2574 | 0.0670 | 69.7 % | 14.9 % | 0.3070 | `51f34b5956674626a21a0e8ce3f0d6fe` |
+| (b) LightGBM, cost objective, 80 trials, wide space | 0.7626 | 0.2578 | 0.0670 | 69.0 % | 14.2 % | **0.3063** | `5afdb999e10d4fc28bb66b4c27e8e37e` |
+| (c) XGBoost, cost objective | not done (see budget change) | | | | | | `9ac781ae…` (KILLED) |
+
+- (a) reproduces the lot 3 champion run `1c3f3b87…` exactly (same thresholds, same metrics).
+- (b): best CV cost per file 0.3145 on the fit part; the champion params score 0.3216 on the same 5 folds (scratch measurement), so the search found a −2.2 % CV gain. Best params: 593 trees, learning rate 0.0102, 86 leaves, `min_child_samples` 277, `subsample` 0.70, `colsample_bytree` 0.99, `reg_alpha` 1.30, `reg_lambda` 8.38.
+- **Decision: the champion stays.** (b) is cheaper on validation by 0.0007 per file (−0.2 %, 11.6 cost units on 16 000 files, well within noise) but its AUC is lower by 0.0044 (0.763 vs 0.767 at 3 decimals), so it fails the rule fixed above. Under plain L3-1 it would have won on cost alone; the stricter rule was fixed before the run and is kept. Nothing was registered or promoted; `configs/champion_model_params.json` is unchanged.
+
+**Test (chosen config = the champion, `dvc repro -s train` then `-s evaluate`, once):** the relocked stages reproduce the same `models/model.joblib`, `thresholds.json` and `reports/metrics.json` byte for byte (no diff), so the lot 3 test figures stand:
+
+| Target | Champion LightGBM v1 | Status |
+|---|---|---|
+| ROC-AUC ≥ 0.75 | 0.7469 | **missed by 0.0031** |
+| PR-AUC ≥ 0.25 | 0.2267 | **missed by 0.0233** |
+| Cost −15 % vs LogReg baseline (0.3519) | 0.3203, −9.0 % | **missed by 6.0 pts** (needs ≤ 0.2991) |
+| Recall ≥ 65 % / Brier ≤ 0.07 | 66.9 % / 0.0685 | met |
+
+**Bureau prototype (train only, 5-fold CV, champion params, not wired):** ROC-AUC 0.7537 → **0.7620** (+0.0084), cost per file 0.3297 → **0.3097** (−6.1 %), thin-file out-of-fold AUC 0.7544 → 0.7647. Coverage: 85.7 % of clients have a bureau record (64.8 % of thin files), 94.6 % a previous application. It is the strongest lever measured in this lot, but it changes contracts 1 and 3: team decision (proposal, option (a) recommended: lookup table in the API by `SK_ID_CURR`).
+
+**Reading.** Hyperparameters are exhausted as a lever: 80 cost-tuned trials on a wider space move validation cost by 0.2 %. Closing the targets needs more information (the bureau features), not more tuning.
+
+**Lot 8 mutation check (own):** 30 mutants on the new code of `tune.py` (cost objective, objective checks, direction, search spaces) and the `train` wiring, on a `git archive` copy of `e71c1da` (`PYTHONPATH` checked to import the copy; unmutated selected suite first: 33 passed). **30 run, 28 killed, 2 survived:** #16 (`median` instead of `mean` of the AUC fold scores: the existing test used 5 equal scores) is now killed by `test_auc_objective_is_the_mean_of_the_fold_scores` (`acc6b29`); #29 (a mutated default metric name of `log_trial`) showed the default was dead, so `metric` is now required (`bbaf89d`). Replay on a copy of `bbaf89d` (unmutated first: 34 passed): **3 run, 3 killed**. Logs: `scratchpad/lot8/mutation.log` and `scratchpad/lot8/mutation_replay.log` of the session.
+
+**Checks:** black, flake8, mypy strict green; **622 tests pass** (612 before), coverage 95 %; `tune` 100 %, `train` 99 %.
 
 ---
 
