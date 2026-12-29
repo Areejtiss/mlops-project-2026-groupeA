@@ -173,7 +173,7 @@ dans Git ni dans DVC.
 | Flow | Rôle | Statuts possibles |
 |---|---|---|
 | `crediscore-monitoring` (tous les jours à 6 h, Europe/Paris) | Sans `@champion` : lance l'amorçage. Sinon : prend le lot le plus récent **non traité** de `data/incoming/`, calcule la dérive contre le test avec le champion (`auc_drop`), et sur alerte déclenche l'entraînement avec ce lot. | `bootstrap_triggered`, `no_new_batch`, `no_alert`, `retraining_triggered` |
-| `crediscore-training` (déclenché) | `dvc pull` → validation bloquante du brut → validation bloquante des nouveaux lots → données du champion + lots, écrites sous leur md5 dans `data/refreshed/` et archivées dans MLflow (expérience `crediscore-data`) → garde md5 → `train` → `registry --select` (jamais relancé) → `promote`. | `skipped_same_data`, `bootstrap_pending`, `already_champion`, `promoted`, `kept_champion` |
+| `crediscore-training` (déclenché) | `dvc pull` → validation bloquante du brut → validation bloquante des nouveaux lots → données du champion + lots, écrites sous leur md5 dans `data/refreshed/` → garde md5 → archivage du fichier d'entraînement dans MLflow (expérience `crediscore-data`, `train.parquet` compris) → `train` → `registry --select` (jamais relancé) → `promote`. | `skipped_same_data`, `bootstrap_pending`, `already_champion`, `promoted`, `kept_champion` |
 
 **Démo locale, sans serveur Prefect** (le flow d'entraînement tourne en sous-flow) :
 

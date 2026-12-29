@@ -75,8 +75,10 @@ crediscore-training (déclenché, 1 exécution à la fois)
   → validation des nouveaux lots (bloquante : colonnes, TARGET ∈ {0,1},
     ids uniques, aucun id du test ni du hold-out)
   → base = fichier du champion (trouvé par son md5) + lots
-  → data/refreshed/train_<md5>.parquet + archive MLflow (crediscore-data)
+  → data/refreshed/train_<md5>.parquet
   → garde md5 : mêmes données que le champion ? stop
+  → archive MLflow (crediscore-data) du fichier d'entraînement,
+    train.parquet compris (amorçage)
   → train (retry 1) → registry --select (jamais relancé) → promote (retry 1)
 ```
 
@@ -87,7 +89,7 @@ crediscore-training (déclenché, 1 exécution à la fois)
 | Décision de `promote` dans un fichier neuf à chaque appel | Le code 1 veut dire « refusé » **ou** « erreur » : seul le fichier tranche, et un vieux fichier ne doit jamais être relu. |
 | Garde md5 (`train_data_hash`) | Une dérive persistante ne doit pas relancer un entraînement chaque matin sur les mêmes données. |
 | Base = données du **champion** | Un challenger refusé n'entre jamais dans les données suivantes (vérifié, section 4). |
-| Aucune écriture Git/DVC depuis un flow | Un flow planifié qui commite serait incontrôlable ; les fichiers rafraîchis sont archivés dans MLflow et retrouvés par leur md5. |
+| Aucune écriture Git/DVC depuis un flow | Un flow planifié qui commite serait incontrôlable ; chaque fichier d'entraînement (rafraîchi, ou `train.parquet` à l'amorçage) est archivé dans MLflow et retrouvé par son md5 : un nouveau `train.parquet` ne fait pas perdre les données du champion. |
 | `concurrency_limit: 1` | Deux entraînements simultanés écriraient dans `models/challenger/`. |
 | Sans champion : amorçage sans attendre d'alerte | Passation §1 : le premier modèle n'a rien à surveiller. |
 
