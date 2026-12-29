@@ -343,10 +343,8 @@ def log_to_mlflow(
     return str(run.info.run_id)
 
 
-def log_trial(
-    number: int, hp: dict[str, Any], value: float, metric: str = "cv_roc_auc"
-) -> None:
-    """Log one Optuna trial as a nested run of the active run."""
+def log_trial(number: int, hp: dict[str, Any], value: float, *, metric: str) -> None:
+    """Log one Optuna trial (its CV `metric`) as a nested run of the active run."""
     with mlflow.start_run(run_name=f"trial-{number}", nested=True):
         mlflow.set_tag("trial", str(number))
         mlflow.log_params(hp)
