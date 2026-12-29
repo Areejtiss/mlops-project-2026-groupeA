@@ -1,0 +1,20 @@
+# Prometheus (lot E2): scrapes both API colors directly, so the idle color's
+# metrics stay visible during a Blue/Green switch. `color` label = api-blue|green.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: crediscore-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api-blue:8000"]
+        labels:
+          color: blue
+      - targets: ["api-green:8000"]
+        labels:
+          color: green
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
