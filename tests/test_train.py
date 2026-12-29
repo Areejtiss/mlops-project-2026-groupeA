@@ -441,3 +441,112 @@ def test_exclude_requires_an_experiment_tag(
             ]
         )
     assert "--exclude needs --experiment" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("objective", "metric"), [("auc", "roc_auc"), ("cost", "cost_per_file")]
+)
+def test_train_passes_the_objective_and_the_constraints_to_tune(
+    objective: str,
+    metric: str,
+    params: Params,
+    synthetic_frame: pd.DataFrame,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_tune(X: object, y: object, name: str, **kw: object):
+        seen.update(kw)
+        return {"n_estimators": 20}, 0.42
+
+    monkeypatch.setattr(train_module, "tune", fake_tune)
+    out = train_module.train(
+        synthetic_frame, "lightgbm", params, n_trials=1, objective=objective
+    )
+    assert seen["objective"] == objective
+    assert seen["costs"] == {
+        "cost_fn": params.cost.cost_fn,
+        "cost_fp": params.cost.cost_fp,
+        "cost_review": params.cost.cost_review,
+        "min_recall": params.threshold.min_recall,
+        "max_review_share": params.threshold.max_review_share,
+    }
+    assert out["metrics"]["tune_objective"] == objective
+    assert out["metrics"][f"best_cv_{metric}"] == 0.42
+
+
+def test_default_training_still_tunes_on_auc(
+    params: Params, synthetic_frame: pd.DataFrame, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_tune(X: object, y: object, name: str, **kw: object):
+        seen.update(kw)
+        return {"n_estimators": 20}, 0.7
+
+    monkeypatch.setattr(train_module, "tune", fake_tune)
+    out = train_module.train(synthetic_frame, "lightgbm", params, n_trials=1)
+    assert seen["objective"] == "auc"
+    assert out["metrics"]["best_cv_roc_auc"] == 0.7
+    assert "best_cv_cost_per_file" not in out["metrics"]
+
+
+def test_cost_tuning_logs_nested_cost_trials(
+    tmp_path: Path, train_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    uri = f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}"
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
+    mlflow.set_tracking_uri(uri)
+    out = tmp_path / "models"
+    main(
+        [
+            "--params",
+            str(PARAMS_FILE),
+            "--train",
+            str(train_file),
+            "--model",
+            "lightgbm",
+            "--tune",
+            "2",
+            "--objective",
+            "cost",
+            "--output-dir",
+            str(out),
+        ]
+    )
+    mlflow.set_tracking_uri(uri)
+    runs = mlflow.search_runs(experiment_names=["crediscore"], output_format="list")
+    (parent,) = [r for r in runs if "mlflow.parentRunId" not in r.data.tags]
+    children = [r for r in runs if r is not parent]
+    assert len(children) == 2
+    assert all("cv_roc_auc" not in r.data.metrics for r in children)
+    best = min(children, key=lambda r: r.data.metrics["cv_cost_per_file"])
+    assert parent.data.metrics["best_cv_cost_per_file"] == (
+        best.data.metrics["cv_cost_per_file"]
+    )
+    assert "best_cv_roc_auc" not in parent.data.metrics
+    assert parent.data.params["tune_objective"] == "cv5_cost_per_file"
+    used = json.loads((out / "model_params.json").read_text(encoding="utf-8"))
+    assert {k: str(v) for k, v in used.items()} == best.data.params
+    metrics = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["tune_objective"] == "cost"
+
+
+def test_objective_needs_tune(
+    train_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "--params",
+                str(PARAMS_FILE),
+                "--train",
+                str(train_file),
+                "--model",
+                "lightgbm",
+                "--objective",
+                "cost",
+            ]
+        )
+    assert "--objective needs --tune" in capsys.readouterr().err
