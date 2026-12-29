@@ -246,3 +246,7 @@ data/processed/
 /reports/promotion/
 /reports/monitoring/
 /demo-mlflow/
+
+# Blue/Green runtime state (active color + Nginx upstream), written by
+# crediscore.deploy.blue_green and deploy/nginx/start.sh
+/deploy/state/
