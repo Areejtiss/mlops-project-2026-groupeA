@@ -39,7 +39,12 @@ jobs:
         run: poetry run mypy
 
       - name: Run tests with coverage
-        run: poetry run pytest --cov=crediscore --cov-report=term-missing
+        run: >-
+          poetry run pytest
+          --cov=crediscore
+          --cov-report=term-missing
+          --cov-report=xml
+          --cov-fail-under=75
 
   docker:
     runs-on: ubuntu-latest
