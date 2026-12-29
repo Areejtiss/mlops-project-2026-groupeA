@@ -56,7 +56,9 @@ def test_every_trial_is_reported_with_its_params_and_cv_auc(
         "learning_rate",
         "num_leaves",
         "min_child_samples",
+        "subsample",
         "colsample_bytree",
+        "reg_alpha",
         "reg_lambda",
     }
 
@@ -115,20 +117,25 @@ def test_search_spaces_are_pinned() -> None:
     lgbm, xgb = RecordingTrial(), RecordingTrial()
     SEARCH_SPACES["lightgbm"](lgbm)  # type: ignore[arg-type]
     SEARCH_SPACES["xgboost"](xgb)  # type: ignore[arg-type]
+    # Lot 8: widened (lower learning rate, more trees, L1, row subsampling).
     assert lgbm.calls == {
-        "n_estimators": ("int", 100, 600, False),
-        "learning_rate": ("float", 0.02, 0.2, True),
-        "num_leaves": ("int", 15, 127, False),
-        "min_child_samples": ("int", 20, 300, False),
-        "colsample_bytree": ("float", 0.5, 1.0, False),
+        "n_estimators": ("int", 100, 1000, False),
+        "learning_rate": ("float", 0.01, 0.2, True),
+        "num_leaves": ("int", 8, 128, False),
+        "min_child_samples": ("int", 20, 500, False),
+        "subsample": ("float", 0.5, 1.0, False),
+        "colsample_bytree": ("float", 0.3, 1.0, False),
+        "reg_alpha": ("float", 1e-3, 10.0, True),
         "reg_lambda": ("float", 1e-3, 10.0, True),
     }
     assert xgb.calls == {
-        "n_estimators": ("int", 100, 600, False),
-        "learning_rate": ("float", 0.02, 0.2, True),
-        "max_depth": ("int", 3, 8, False),
+        "n_estimators": ("int", 100, 1000, False),
+        "learning_rate": ("float", 0.01, 0.2, True),
+        "max_depth": ("int", 3, 10, False),
         "min_child_weight": ("float", 1.0, 50.0, True),
-        "colsample_bytree": ("float", 0.5, 1.0, False),
+        "subsample": ("float", 0.5, 1.0, False),
+        "colsample_bytree": ("float", 0.3, 1.0, False),
+        "reg_alpha": ("float", 1e-3, 10.0, True),
         "reg_lambda": ("float", 1e-3, 10.0, True),
     }
 
