@@ -145,6 +145,20 @@ def test_bootstrap_trains_registers_and_promotes(fake: FakeRunner) -> None:
     assert fake.logged == [(Path("data/processed/train.parquet"), train_md5())]
 
 
+def test_every_command_reads_the_flows_params_file(fake: FakeRunner) -> None:
+    fake.decisions = [PROMOTED]
+    run()
+    readers = [c for c in fake.calls if c[0] != "dvc"]
+    assert [c[0] for c in readers] == [
+        "crediscore.data.validate",
+        TRAIN,
+        REGISTRY,
+        PROMOTE,
+    ]
+    for call in readers:
+        assert call[call.index("--params") + 1] == PARAMS
+
+
 def test_same_data_as_the_champion_is_not_retrained(fake: FakeRunner) -> None:
     fake.hashes["champion"] = train_md5()
     result = run()

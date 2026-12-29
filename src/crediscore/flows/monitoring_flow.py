@@ -91,10 +91,16 @@ def latest_html(out_dir: Path) -> Path | None:
 
 @task(retries=1, retry_delay_seconds=10)
 def detect_drift(
-    current: Path, reference: Path, with_model: bool, key_features: list[str]
+    current: Path,
+    reference: Path,
+    with_model: bool,
+    key_features: list[str],
+    params_file: Path,
 ) -> bool:
     """Run the drift CLI; return its alert and publish a summary artifact."""
-    code = runner.run_module(drift_command(current, reference, DRIFT_DIR, with_model))
+    code = runner.run_module(
+        drift_command(current, reference, DRIFT_DIR, with_model, params_file)
+    )
     if code != 0:
         raise StepError(f"drift report failed with exit code {code}")
     report = json.loads((DRIFT_DIR / "latest.json").read_text("utf-8"))
@@ -168,7 +174,7 @@ def monitoring_flow(
         if picked is None:
             return "no_new_batch"
         batch, md5 = picked
-    alert = detect_drift(batch, REFERENCE, with_model, key_features)
+    alert = detect_drift(batch, REFERENCE, with_model, key_features, Path(params_file))
     if alert:
         status = trigger_training(
             trigger, [str(batch)] if retrain_on_batch else [], params_file

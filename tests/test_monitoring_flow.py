@@ -146,6 +146,7 @@ def test_the_drift_cli_gets_the_champion_and_the_test_set(fake: Fake) -> None:
     assert cmd[0] == DRIFT
     assert cmd[cmd.index("--reference") + 1] == str(mf.REFERENCE)
     assert cmd[cmd.index("--model") + 1] == CHAMPION_URI
+    assert cmd[cmd.index("--params") + 1] == PARAMS
 
 
 def test_without_model_the_drift_cli_compares_data_only(fake: Fake) -> None:

@@ -21,6 +21,7 @@ from crediscore.flows.steps import (
 )
 
 TRAIN = Path("data/refreshed/train_abc.parquet")
+PARAMS = Path("cfg/other_params.yaml")
 
 # --- commands (hand-off section 2) -----------------------------------------
 
@@ -31,6 +32,7 @@ def test_drift_command_with_the_champion() -> None:
         Path("data/processed/test.parquet"),
         Path("reports/drift"),
         with_model=True,
+        params_file=PARAMS,
     )
     assert cmd == [
         "crediscore.monitoring.drift",
@@ -44,16 +46,18 @@ def test_drift_command_with_the_champion() -> None:
         "models:/crediscore@champion",
         "--metrics",
         str(Path("reports/metrics.json")),
+        "--params",
+        str(PARAMS),
     ]
 
 
 def test_drift_command_without_a_champion_has_no_model() -> None:
-    cmd = drift_command(Path("c"), Path("r"), Path("o"), with_model=False)
+    cmd = drift_command(Path("c"), Path("r"), Path("o"), False, PARAMS)
     assert "--model" not in cmd and "--metrics" not in cmd
 
 
 def test_train_command_uses_the_frozen_champion_params() -> None:
-    assert train_command(TRAIN) == [
+    assert train_command(TRAIN, PARAMS) == [
         "crediscore.models.train",
         "--model",
         "lightgbm",
@@ -63,26 +67,33 @@ def test_train_command_uses_the_frozen_champion_params() -> None:
         str(TRAIN),
         "--output-dir",
         str(Path("models/challenger")),
+        "--params",
+        str(PARAMS),
     ]
 
 
 def test_registry_command_passes_the_same_training_file() -> None:
-    assert registry_command(TRAIN) == [
+    assert registry_command(TRAIN, PARAMS) == [
         "crediscore.models.registry",
         "--select",
         "--train",
         str(TRAIN),
+        "--params",
+        str(PARAMS),
     ]
 
 
 def test_promote_command_writes_a_fresh_decision_file() -> None:
     out = Path("reports/promotion/run1.json")
-    assert promote_command(Path("data/processed/holdout.parquet"), out) == [
+    holdout = Path("data/processed/holdout.parquet")
+    assert promote_command(holdout, out, PARAMS) == [
         "crediscore.models.promote",
         "--data",
-        str(Path("data/processed/holdout.parquet")),
+        str(holdout),
         "--output",
         str(out),
+        "--params",
+        str(PARAMS),
     ]
 
 

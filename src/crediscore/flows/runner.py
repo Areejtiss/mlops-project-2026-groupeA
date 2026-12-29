@@ -4,7 +4,7 @@ The only flow module that touches the outside world. Tests replace these
 functions with fakes; `steps.py` holds the decisions.
 
 In code:
-    code = run_module(train_command(path))    # python -m crediscore.models.train
+    code = run_module(train_command(path, params))  # python -m crediscore.models.train
     champion_md5 = model_version_hash("champion")   # None before the first model
     log_refreshed_file(path, md5); download_refreshed_file(md5, REFRESHED_DIR)
 """

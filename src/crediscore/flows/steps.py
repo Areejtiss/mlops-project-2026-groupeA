@@ -5,7 +5,7 @@ docs/handoff/boucle-reentrainement.md) and read their exit codes. Every
 decision lives here, as plain functions tested without Prefect or MLflow.
 
 In code:
-    cmd = train_command(Path("data/refreshed/train_ab12.parquet"))
+    cmd = train_command(Path("data/refreshed/train_ab12.parquet"), Path("params.yaml"))
     outcome = registry_outcome(code)          # REGISTERED / ALREADY_CHAMPION
     result = promotion_outcome(code, decision)
     if training_decision(md5, champion_hash, challenger_hash) == "train": ...
@@ -47,12 +47,13 @@ class PromotionOutcome:
 
 
 def drift_command(
-    current: Path, reference: Path, out_dir: Path, with_model: bool
+    current: Path, reference: Path, out_dir: Path, with_model: bool, params_file: Path
 ) -> list[str]:
     """Drift report of ``current`` against ``reference`` (contract 4).
 
     With the champion, the report also measures the AUC drop (concept drift);
-    before the first champion exists it compares the data only.
+    before the first champion exists it compares the data only. Every command
+    reads the flow's ``params_file``, never a default params.yaml.
     """
     cmd = [
         "crediscore.monitoring.drift",
@@ -65,10 +66,10 @@ def drift_command(
     ]
     if with_model:
         cmd += ["--model", CHAMPION_URI, "--metrics", str(METRICS_FILE)]
-    return cmd
+    return cmd + ["--params", str(params_file)]
 
 
-def train_command(train_file: Path) -> list[str]:
+def train_command(train_file: Path, params_file: Path) -> list[str]:
     """Retrain the champion's model, frozen hyper-parameters, new data."""
     return [
         "crediscore.models.train",
@@ -80,15 +81,24 @@ def train_command(train_file: Path) -> list[str]:
         str(train_file),
         "--output-dir",
         str(CHALLENGER_DIR),
+        "--params",
+        str(params_file),
     ]
 
 
-def registry_command(train_file: Path) -> list[str]:
+def registry_command(train_file: Path, params_file: Path) -> list[str]:
     """Register the best run trained on ``train_file`` as @challenger."""
-    return ["crediscore.models.registry", "--select", "--train", str(train_file)]
+    return [
+        "crediscore.models.registry",
+        "--select",
+        "--train",
+        str(train_file),
+        "--params",
+        str(params_file),
+    ]
 
 
-def promote_command(holdout: Path, output: Path) -> list[str]:
+def promote_command(holdout: Path, output: Path, params_file: Path) -> list[str]:
     """Challenger against champion on the hold-out; decision in ``output``."""
     return [
         "crediscore.models.promote",
@@ -96,6 +106,8 @@ def promote_command(holdout: Path, output: Path) -> list[str]:
         str(holdout),
         "--output",
         str(output),
+        "--params",
+        str(params_file),
     ]
 
 

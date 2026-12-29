@@ -149,9 +149,9 @@ def sync_data() -> None:
 
 
 @task
-def validate_raw() -> None:
+def validate_raw(params_file: Path) -> None:
     """Blocking validation of the raw file (no retry)."""
-    code = runner.run_module(["crediscore.data.validate"])
+    code = runner.run_module(["crediscore.data.validate", "--params", str(params_file)])
     if code != 0:
         raise StepError(f"raw data validation failed with exit code {code}")
 
@@ -173,21 +173,23 @@ def archive_training_file(train_file: Path, md5: str) -> None:
 
 
 @task(retries=1, retry_delay_seconds=5)
-def train(train_file: Path) -> None:
+def train(train_file: Path, params_file: Path) -> None:
     """Retrain the champion's model on ``train_file`` (models/challenger)."""
-    code = runner.run_module(train_command(train_file))
+    code = runner.run_module(train_command(train_file, params_file))
     if code != 0:
         raise StepError(f"train failed with exit code {code}")
 
 
 @task(retries=0)
-def register(train_file: Path) -> RegistryOutcome:
+def register(train_file: Path, params_file: Path) -> RegistryOutcome:
     """Register the run as @challenger. Never retried (hand-off 2.3)."""
-    return registry_outcome(runner.run_module(registry_command(train_file)))
+    return registry_outcome(
+        runner.run_module(registry_command(train_file, params_file))
+    )
 
 
 @task(retries=1, retry_delay_seconds=5)
-def promote(holdout: Path) -> PromotionOutcome:
+def promote(holdout: Path, params_file: Path) -> PromotionOutcome:
     """Challenger against champion; the decision goes to a fresh file.
 
     A fresh path per call means an old decision can never be read by mistake
@@ -195,7 +197,7 @@ def promote(holdout: Path) -> PromotionOutcome:
     """
     PROMOTION_DIR.mkdir(parents=True, exist_ok=True)
     output = PROMOTION_DIR / f"promotion_{uuid.uuid4().hex}.json"
-    code = runner.run_module(promote_command(holdout, output))
+    code = runner.run_module(promote_command(holdout, output, params_file))
     decision = json.loads(output.read_text("utf-8")) if output.is_file() else None
     return promotion_outcome(code, decision)
 
@@ -235,9 +237,10 @@ def training_flow(
         refused checks.
     """
     params = load_params(params_file)
+    params_path = Path(params_file)
     if sync:
         sync_data()
-    validate_raw()
+    validate_raw(params_path)
     champion_hash = runner.model_version_hash("champion")
     train_file, md5 = prepare_training_file(
         list(new_batches or []), champion_hash, params, Path(refreshed_dir)
@@ -252,12 +255,12 @@ def training_flow(
         result = TrainingResult("bootstrap_pending", md5)
     else:
         archive_training_file(train_file, md5)
-        train(train_file)
-        if register(train_file) is RegistryOutcome.ALREADY_CHAMPION:
+        train(train_file, params_path)
+        if register(train_file, params_path) is RegistryOutcome.ALREADY_CHAMPION:
             result = TrainingResult("already_champion", md5)
         else:
             holdout = Path(params.data.processed_dir) / HOLDOUT_FILE
-            outcome = promote(holdout)
+            outcome = promote(holdout, params_path)
             status = "promoted" if outcome.promoted else "kept_champion"
             result = TrainingResult(status, md5, outcome.version, outcome.failed)
     create_markdown_artifact(result_markdown(result), key="crediscore-training")
