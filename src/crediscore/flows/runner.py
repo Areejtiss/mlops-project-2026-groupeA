@@ -7,6 +7,7 @@ In code:
     code = run_module(train_command(path, params))  # python -m crediscore.models.train
     champion_md5 = model_version_hash("champion")   # None before the first model
     log_refreshed_file(path, md5); download_refreshed_file(md5, REFRESHED_DIR)
+    log_drift_report([report_json, report_html], {"alert": "true"})
 """
 
 import io
@@ -23,6 +24,7 @@ from crediscore.data.refresh import file_md5
 from crediscore.flows.steps import MODEL_NAME, StepError
 
 DATA_EXPERIMENT = "crediscore-data"  # MLflow experiment of the refreshed files
+MONITORING_EXPERIMENT = "crediscore-monitoring"  # archived drift reports
 HASH_TAG = "train_data_hash"  # same tag as the training runs (contract 2)
 
 
@@ -86,23 +88,36 @@ def tolerant_stdout() -> None:
         sys.stdout.reconfigure(errors="replace")
 
 
-def log_refreshed_file(path: Path, md5: str) -> None:
-    """Keep a training file (refreshed or not) in MLflow, findable by its md5."""
+def _log_files(
+    experiment_name: str, run_name: str, files: Sequence[Path], tags: dict[str, str]
+) -> None:
+    """One MLflow run holding ``files``; FAILED and re-raised if an upload fails."""
     tolerant_stdout()
     client = MlflowClient()
-    experiment = client.get_experiment_by_name(DATA_EXPERIMENT)
+    experiment = client.get_experiment_by_name(experiment_name)
     experiment_id = (
-        client.create_experiment(DATA_EXPERIMENT)
+        client.create_experiment(experiment_name)
         if experiment is None
         else experiment.experiment_id
     )
-    run = client.create_run(experiment_id, run_name="refresh", tags={HASH_TAG: md5})
+    run = client.create_run(experiment_id, run_name=run_name, tags=tags)
     try:
-        client.log_artifact(run.info.run_id, str(path))
+        for path in files:
+            client.log_artifact(run.info.run_id, str(path))
     except BaseException:
         client.set_terminated(run.info.run_id, status="FAILED")
         raise
     client.set_terminated(run.info.run_id)
+
+
+def log_refreshed_file(path: Path, md5: str) -> None:
+    """Keep a training file (refreshed or not) in MLflow, findable by its md5."""
+    _log_files(DATA_EXPERIMENT, "refresh", [path], {HASH_TAG: md5})
+
+
+def log_drift_report(files: Sequence[Path], tags: dict[str, str]) -> None:
+    """Archive a drift report (JSON and HTML) in MLflow, with its tags."""
+    _log_files(MONITORING_EXPERIMENT, "drift", files, tags)
 
 
 def download_refreshed_file(md5: str, dest_dir: Path) -> Path | None:
