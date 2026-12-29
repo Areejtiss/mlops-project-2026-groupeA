@@ -13,6 +13,9 @@ import pytest
 from crediscore.config import Params, load_params
 from crediscore.data.featurize import featurize, output_columns
 from crediscore.data.holdout import holdout
+from crediscore.data import production as production_module
+from crediscore.data.featurize import FEATURES_FILE
+from crediscore.data.holdout import HOLDOUT_FILE
 from crediscore.data.production import batch_path, production_batches
 from test_holdout import raw_frame, small
 
@@ -106,3 +109,44 @@ def test_batch_files_are_numbered_from_one() -> None:
     assert batch_path(Path("data/production"), 1) == Path(
         "data/production/batch_1.parquet"
     )
+
+
+def test_main_writes_numbered_batches_outside_the_used_rows(
+    synth: tuple[pd.DataFrame, pd.Series, Params],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    raw, _, p = synth
+    processed = tmp_path / "processed"
+    processed.mkdir()
+    raw_csv = tmp_path / "raw.csv"
+    raw.to_csv(raw_csv, index=False)
+    features = featurize(raw, p)
+    held = holdout(raw, features[p.id_col], p)
+    features.to_parquet(processed / FEATURES_FILE, index=False)
+    held.to_parquet(processed / HOLDOUT_FILE, index=False)
+    p = p.model_copy(
+        update={
+            "data": p.data.model_copy(
+                update={"raw_path": str(raw_csv), "processed_dir": str(processed)}
+            )
+        }
+    )
+    monkeypatch.setattr(production_module, "load_params", lambda: p)
+    monkeypatch.chdir(tmp_path)
+
+    production_module.main()
+
+    written = sorted((tmp_path / "data" / "production").glob("*.parquet"))
+    assert [f.name for f in written] == [
+        "batch_1.parquet",
+        "batch_2.parquet",
+        "batch_3.parquet",
+    ]
+    used = set(features[p.id_col]) | set(held[p.id_col])
+    for path in written:
+        batch = pd.read_parquet(path)
+        assert list(batch.columns) == output_columns(p)
+        assert not set(batch[p.id_col]) & used
+    assert capsys.readouterr().out.count("Wrote ") == 3
