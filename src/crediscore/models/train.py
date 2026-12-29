@@ -378,7 +378,12 @@ def train(
     Returns:
         model, thresholds (dict), metrics (dict, with the `model_params`
         used), and the validation y/proba.
+
+    Raises:
+        ValueError: If `objective` is not a key of `OBJECTIVES`.
     """
+    if objective not in OBJECTIVES:
+        raise ValueError(f"unknown objective {objective!r}: {sorted(OBJECTIVES)}")
     numeric = [c for c in params.features.numeric if c not in exclude]
     fit, val = split_validation(
         df,
@@ -488,6 +493,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.exclude and not args.experiment:
         # A run without some features is a measurement, never a candidate.
         parser.error("--exclude needs --experiment (e.g. --experiment no_age)")
+    if args.tune < 0:
+        parser.error("--tune must be >= 0")
     if args.objective != "auc" and not args.tune:
         parser.error("--objective needs --tune")
     if args.tune and args.model not in SEARCH_SPACES:

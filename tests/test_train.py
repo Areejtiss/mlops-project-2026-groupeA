@@ -550,3 +550,35 @@ def test_objective_needs_tune(
             ]
         )
     assert "--objective needs --tune" in capsys.readouterr().err
+
+
+def test_negative_tune_is_rejected(
+    train_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "--params",
+                str(PARAMS_FILE),
+                "--train",
+                str(train_file),
+                "--model",
+                "lightgbm",
+                "--tune",
+                "-1",
+                "--objective",
+                "cost",
+            ]
+        )
+    assert "--tune must be >= 0" in capsys.readouterr().err
+
+
+def test_unknown_objective_fails_before_any_fit(
+    synthetic_frame: pd.DataFrame, params: Params, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_fit(*args: object, **kwargs: object) -> None:
+        raise AssertionError("fit_model must not run")
+
+    monkeypatch.setattr(train_module, "fit_model", no_fit)
+    with pytest.raises(ValueError, match="objective"):
+        train_module.train(synthetic_frame, "lightgbm", params, objective="bogus")
