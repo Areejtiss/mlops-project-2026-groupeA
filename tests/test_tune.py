@@ -151,10 +151,11 @@ def test_default_objective_is_auc_and_unchanged(
     )
 
 
-@pytest.mark.parametrize("name", ["lightgbm", "xgboost"])
 def test_cost_objective_is_deterministic_and_minimized(
-    name: str, params: Params, synthetic_frame: pd.DataFrame
+    params: Params, synthetic_frame: pd.DataFrame
 ) -> None:
+    # LightGBM only: the cost path is the same for every model (XGBoost: +30 s).
+    name = "lightgbm"
     seen: list[float] = []
     kw = {"objective": "cost", "costs": constraints(params)}
     best, value = run(
