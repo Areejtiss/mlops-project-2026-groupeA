@@ -131,3 +131,104 @@ def test_search_spaces_are_pinned() -> None:
         "colsample_bytree": ("float", 0.5, 1.0, False),
         "reg_lambda": ("float", 1e-3, 10.0, True),
     }
+
+
+def constraints(params: Params) -> dict[str, float]:
+    return {
+        "cost_fn": params.cost.cost_fn,
+        "cost_fp": params.cost.cost_fp,
+        "cost_review": params.cost.cost_review,
+        "min_recall": params.threshold.min_recall,
+        "max_review_share": params.threshold.max_review_share,
+    }
+
+
+def test_default_objective_is_auc_and_unchanged(
+    params: Params, synthetic_frame: pd.DataFrame
+) -> None:
+    assert run("lightgbm", params, synthetic_frame, 2) == run(
+        "lightgbm", params, synthetic_frame, 2, objective="auc"
+    )
+
+
+@pytest.mark.parametrize("name", ["lightgbm", "xgboost"])
+def test_cost_objective_is_deterministic_and_minimized(
+    name: str, params: Params, synthetic_frame: pd.DataFrame
+) -> None:
+    seen: list[float] = []
+    kw = {"objective": "cost", "costs": constraints(params)}
+    best, value = run(
+        name, params, synthetic_frame, 3, on_trial=lambda n, hp, v: seen.append(v), **kw
+    )
+    assert run(name, params, synthetic_frame, 3, **kw) == (best, value)
+    assert value == min(seen)  # minimized, not maximized
+    accept_all = params.cost.cost_fn * synthetic_frame[params.target].mean()
+    assert 0 < value < accept_all
+
+
+def test_cost_objective_is_the_mean_fold_business_cost_under_the_constraints(
+    params: Params, synthetic_frame: pd.DataFrame, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import numpy as np
+    from sklearn.model_selection import StratifiedKFold
+
+    from crediscore.models import tune as tune_module
+    from crediscore.models.cost import business_cost
+    from crediscore.models.pipeline import build_pipeline, calibrate
+    from crediscore.models.threshold import decide, optimize_thresholds
+
+    calls: list[dict[str, object]] = []
+
+    def spy(y: object, p: object, **kw: float) -> tuple[float, float]:
+        calls.append({"n": len(p), **kw})  # type: ignore[arg-type]
+        return optimize_thresholds(y, p, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(tune_module, "optimize_thresholds", spy)
+    c = constraints(params)
+    trials: list[tuple[dict[str, object], float]] = []
+    run(
+        "lightgbm",
+        params,
+        synthetic_frame,
+        1,
+        objective="cost",
+        costs=c,
+        on_trial=lambda n, hp, v: trials.append((hp, v)),
+    )
+    ((hp, value),) = trials
+    # 5 calls, one per held-out fold (2 000 rows -> 400), with the D3/D8 limits.
+    assert len(calls) == 5
+    assert {call["n"] for call in calls} == {len(synthetic_frame) // 5}
+    for call in calls:
+        assert call["min_recall"] == params.threshold.min_recall
+        assert call["max_review_share"] == params.threshold.max_review_share
+
+    # Independent recomputation: calibrated fit on the fold's train part,
+    # thresholds on its held-out part, business cost per file there.
+    X, y = prepare_xy(synthetic_frame, params)
+    seed = params.data.random_state
+    folds = StratifiedKFold(n_splits=5, shuffle=True, random_state=seed)
+    per_fold = []
+    for tr, te in folds.split(X, y):
+        pipe = build_pipeline(
+            "lightgbm",
+            params.features.numeric,
+            params.features.categorical,
+            seed,
+            dict(hp),
+        )
+        p = calibrate(pipe).fit(X.iloc[tr], y[tr]).predict_proba(X.iloc[te])[:, 1]
+        low, high = optimize_thresholds(y[te], p, **c)
+        decisions = decide(p, low, high)
+        costs = {k: c[k] for k in ("cost_fn", "cost_fp", "cost_review")}
+        per_fold.append(business_cost(y[te], decisions, **costs) / len(te))
+    assert value == pytest.approx(float(np.mean(per_fold)))
+
+
+def test_cost_objective_needs_the_costs_and_objectives_are_checked(
+    params: Params, synthetic_frame: pd.DataFrame
+) -> None:
+    with pytest.raises(ValueError, match="costs"):
+        run("lightgbm", params, synthetic_frame, 1, objective="cost")
+    with pytest.raises(ValueError, match="unknown objective 'recall'"):
+        run("lightgbm", params, synthetic_frame, 1, objective="recall")
