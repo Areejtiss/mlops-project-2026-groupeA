@@ -142,3 +142,32 @@ Grafana, CI/CD, chiffres mesurés (latence p95, SHAP par ligne), limites.
 Tests, `black`, `flake8`, `mypy --strict` verts, sorties à l'appui ; TDD ;
 chaque lot relu par un agent neuf sur copie isolée, avec mutation (≥ 30
 bugs plantés dans le nouveau code).
+
+## 8. Révision 1 (relecture indépendante du 29/12 : « pas prêt », 9 points, corrigés)
+1. Champ de réponse **`top_factors`** (contrat 2 §10), 3 facteurs construits par
+   `Factor._asdict()`. Les champs ajoutés (`threshold_low`, `threshold_high`,
+   `shap_unit`) sont un changement du contrat 3, à relire par Achraf et Iyed.
+2. `shap_unit` : en local, `Explainer(model).unit` (`metrics.json` n'a pas cette
+   clé) ; avec MLflow, il doit être égal au tag de la version, sinon 503.
+3. Seuils : `crediscore.models.evaluate.load_model(ref)` (dossier ou
+   `models:/`, lit `thresholds.json`, qui fait foi) ; `registry_version(ref)`
+   donne le numéro (`@champion` → `<n>`) et les tags ; tags ≠ fichier → 503.
+4. Forçage D9 : `low` et `high` sont optionnels séparément ; chacun remplace la
+   valeur du modèle s'il est renseigné, `low ≤ high` revérifié, journalisé.
+   Le Dockerfile fixe `WORKDIR /app` et copie `params.yaml`.
+5. Logique Blue/Green dans `src/crediscore/deploy/blue_green.py` (typée,
+   couverte) ; `scripts/deploy_blue_green.py` reste une fine enveloppe : la
+   commande appelée par le flow ne change pas.
+6. Compose : ports hôte `${API_BLUE_PORT:-8001}` / `${API_GREEN_PORT:-8002}` ;
+   `MLFLOW_TRACKING_URI=http://mlflow:5000`, `depends_on: mlflow`,
+   `reports/drift` monté en lecture seule ; nginx par `upstream` inclus (pas de
+   variable, donc pas de `resolver`) ; fichier actif dans `deploy/state/`
+   (ignoré par Git), créé au premier déploiement, bleu par défaut ; `.env` doit
+   exister pour toute commande compose.
+7. CI : déclenchement aussi sur `feature/**` (l'équipe n'utilise pas `feat/`) ;
+   couverture mesurée avant d'imposer `--cov-fail-under=75`.
+8. Conflits entre lots : le README passe entièrement au lot E4 ; le job
+   `docker` de E3 est conditionné à l'existence du Dockerfile (E2) ; seule
+   dépendance nouvelle : `prometheus-client` (E1).
+9. Données locales : seul `tests/test_data_quality.py` lit des données non
+   suivies et il a déjà un `skipif` ; E3 le vérifie sur une copie `git archive`.
