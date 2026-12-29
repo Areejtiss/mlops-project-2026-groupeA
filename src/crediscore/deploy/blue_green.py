@@ -339,19 +339,21 @@ def deploy(cfg: DeployConfig, runner: Runner) -> int:
         else render_active_conf(active)
     )
     cfg.state_dir.mkdir(parents=True, exist_ok=True)
-    conf_path.write_text(render_active_conf(idle), encoding="utf-8")
+    conf_path.write_text(render_active_conf(idle), encoding="utf-8", newline="\n")
 
     reloaded = _reload_nginx(cfg, runner) == 0
     nginx_url = f"http://localhost:{cfg.ports.nginx}/health"
     if reloaded and _wait_for_version(
         runner, nginx_url, cfg.version, cfg.verify_timeout_s, cfg.interval_s
     ):
-        (cfg.state_dir / COLOR_FILE).write_text(idle + "\n", encoding="utf-8")
+        (cfg.state_dir / COLOR_FILE).write_text(
+            idle + "\n", encoding="utf-8", newline="\n"
+        )
         _log(f"switched: traffic -> api-{idle} (v{cfg.version})")
         return 0
 
     _log("switch failed (reload or check through nginx); rolling back")
-    conf_path.write_text(previous, encoding="utf-8")
+    conf_path.write_text(previous, encoding="utf-8", newline="\n")
     if _reload_nginx(cfg, runner) != 0:
         _log("rollback reload failed: check nginx by hand")
     else:
