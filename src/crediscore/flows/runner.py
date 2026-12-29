@@ -87,7 +87,7 @@ def tolerant_stdout() -> None:
 
 
 def log_refreshed_file(path: Path, md5: str) -> None:
-    """Keep a refreshed training file in MLflow, findable by its md5."""
+    """Keep a training file (refreshed or not) in MLflow, findable by its md5."""
     tolerant_stdout()
     client = MlflowClient()
     experiment = client.get_experiment_by_name(DATA_EXPERIMENT)

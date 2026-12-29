@@ -13,10 +13,13 @@ It chains Achraf's command-line tools as the hand-off describes
    raw data stops the flow before anything is trained.
 3. `prepare_training_file`: new labelled batches are validated (blocking),
    appended to the champion's training file and written once under their
-   md5 in data/refreshed/, then logged to MLflow (experiment
-   `crediscore-data`) so the champion's file can always be found again.
+   md5 in data/refreshed/.
 4. md5 guard (`training_decision`): same data as the champion -> stop.
-5. `train` (1 retry), `register` (no retry: each success adds a version),
+5. `archive_training_file`: the file about to be trained on (refreshed or
+   train.parquet itself) is logged to MLflow (experiment `crediscore-data`),
+   so the champion's file can always be found again, even after a new
+   train.parquet replaces the one a bootstrap champion learnt from.
+6. `train` (1 retry), `register` (no retry: each success adds a version),
    `promote` (1 retry on a real error; a refusal is an answer, not an error).
 
 The flow never writes to Git or DVC. Status of a run: skipped_same_data,
@@ -157,13 +160,16 @@ def validate_raw() -> None:
 def prepare_training_file(
     new_batches: list[str], champion_hash: str | None, params: Params, refreshed: Path
 ) -> tuple[Path, str]:
-    """Training file of this run and its md5 (logged to MLflow if new)."""
+    """Training file of this run and its md5."""
     base = base_training_file(champion_hash, Path(params.data.processed_dir), refreshed)
     path = build_training_file(base, [Path(b) for b in new_batches], params, refreshed)
-    md5 = file_md5(path)
-    if path != base:
-        runner.log_refreshed_file(path, md5)
-    return path, md5
+    return path, file_md5(path)
+
+
+@task(retries=1, retry_delay_seconds=5)
+def archive_training_file(train_file: Path, md5: str) -> None:
+    """Log the file a challenger is trained on to MLflow, findable by md5."""
+    runner.log_refreshed_file(train_file, md5)
 
 
 @task(retries=1, retry_delay_seconds=5)
@@ -245,6 +251,7 @@ def training_flow(
     elif decision == "bootstrap_pending":
         result = TrainingResult("bootstrap_pending", md5)
     else:
+        archive_training_file(train_file, md5)
         train(train_file)
         if register(train_file) is RegistryOutcome.ALREADY_CHAMPION:
             result = TrainingResult("already_champion", md5)

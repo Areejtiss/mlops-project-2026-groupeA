@@ -141,7 +141,8 @@ def test_bootstrap_trains_registers_and_promotes(fake: FakeRunner) -> None:
         PROMOTE,
     ]
     assert fake.train_file() == Path("data/processed/train.parquet")
-    assert fake.logged == []  # nothing refreshed, nothing to log
+    # Archived even unrefreshed: a later train.parquet must not lose it.
+    assert fake.logged == [(Path("data/processed/train.parquet"), train_md5())]
 
 
 def test_same_data_as_the_champion_is_not_retrained(fake: FakeRunner) -> None:
@@ -149,6 +150,7 @@ def test_same_data_as_the_champion_is_not_retrained(fake: FakeRunner) -> None:
     result = run()
     assert result.status == "skipped_same_data"
     assert TRAIN not in fake.modules()
+    assert fake.logged == []  # nothing trained, nothing archived
 
 
 def test_new_batch_refreshes_the_data_and_keeps_a_better_champion(
@@ -202,6 +204,7 @@ def test_a_refused_bootstrap_is_not_retrained(fake: FakeRunner) -> None:
     fake.hashes["challenger"] = train_md5()
     assert run().status == "bootstrap_pending"
     assert TRAIN not in fake.modules()
+    assert fake.logged == []
 
 
 def test_a_challenger_on_other_data_does_not_block_the_bootstrap(
