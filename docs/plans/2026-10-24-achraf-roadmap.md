@@ -773,6 +773,24 @@ Stop point: a short review before it is wired into Prefect.
   - own set on the new code, second copy (`mutation_own.log`): **22 mutants, 21 killed, 1 survivor, equivalent** (#12, `champion_run_id` returning `''` instead of `None`: neither matches a run id).
 - Checks after the pass: black, flake8, mypy strict green; **612 tests pass** (601 before), coverage 95 %; `registry` 99 %, `promote` 99 %, `drift` 99 % (the `__main__` lines).
 
+### Lot 8 — closing the targets · branch `feature/cost-tuning` (from `origin/dev` `616e0ec`)
+
+**Why.** On test, champion LightGBM v1 misses three SYNOPSIS targets: ROC-AUC 0.7469 (≥ 0.75), PR-AUC 0.2267 (≥ 0.25), cost −9.0 % vs the LogReg baseline (−15 %). Validation AUC is 0.7670; every model loses about 0.02 on test. This lot tries to close them, under L3-6: nothing is tuned or compared on test, a target is never relaxed.
+
+**Levers, in order.**
+1. **Tune for the business metric.** `tune(..., objective="cost")` and `train --tune N --objective cost`. Per CV fold of the fit part: fit the calibrated pipeline (`calibrate`, contract 2) on the fold's train part, optimize the 3-zone thresholds on the fold's held-out part under D3/D8 (`optimize_thresholds`), score `cost_per_file` there; minimize the mean over the 5 folds. Default stays `objective="auc"` (unchanged behaviour, tested). Tests: seeded determinism, the objective is `business_cost` under the constraints (checked against a recomputation), default unchanged, CLI wiring and the MLflow names (`cv_cost_per_file` per trial, `best_cv_cost_per_file`, `tune_objective=cv5_cost_per_file`).
+2. **Stronger search.** Widened, pinned search spaces (documented in `tune.py`): learning rate down to 0.01, more trees, `min_child_samples` up to 500, `reg_alpha`, `subsample` (LightGBM) and lower `colsample_bytree`. Early stopping inside the CV folds is **not** added: with calibration's own inner CV it would need a third split per fold; `n_estimators` stays a searched parameter. Budget: LightGBM 80 trials, cost objective; XGBoost 60 trials, cost objective, if time allows. No native-categorical LightGBM (it would change the pipeline of contract 2 for an unmeasured gain).
+3. **Bureau / previous-application features, prototype only** (`notebooks/03_bureau_features.ipynb`): aggregates per `SK_ID_CURR`, joined on train only, 5-fold CV ROC-AUC and cost with the champion params, with vs without. Not wired: it changes contract 1 (Areej's features) and contract 3 (the API would need bureau data at serving time). French proposal in `docs/proposals/2026-12-29-features-bureau.md`, figures in `reports/figures/`.
+
+**Selection protocol (fixed before any run).**
+- Candidates, all trained by `train` on the same `data/processed/train.parquet` (same fit / validation split, seed 42) and logged to the experiment `crediscore`: (a) the champion config (`configs/champion_model_params.json`), retrained; (b) LightGBM, cost objective, 80 trials; (c) XGBoost, cost objective, 60 trials, if done.
+- Compared on **validation only**, under L3-1 (AUC floor 0.75, lowest cost per file, ties by AUC).
+- A candidate replaces the champion only if its validation cost per file is **lower** than the champion's **and** its validation ROC-AUC is higher or equal. "Equal" means the same value at 3 decimals (|Δ| < 0.0005); this tolerance is fixed here, before seeing any result.
+- The winner's params go to `configs/champion_model_params.json` (and the model name to the `train` stage if it is not LightGBM); then `dvc repro -s train` and `dvc repro -s evaluate`, **once**. Only `reports/metrics.json` and the `train` / `evaluate` entries of `dvc.lock` are committed.
+- Nothing is registered or promoted here: the candidate run ids are left for the real promotion cycle.
+
+**Stopping rule.** One study per model at the budget above, seed 42; no re-tuning with another seed or budget after looking at validation (a re-run only if a bug is found, and then said). The test split is read once, by `evaluate`, for the chosen config. Whatever it shows is reported as met or missed with its gap; there is no second attempt on test. If no candidate wins, the champion stays and the lot says so.
+
 ---
 
 ## 5. Estimate and order
