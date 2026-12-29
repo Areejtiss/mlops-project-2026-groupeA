@@ -9,6 +9,7 @@ import mlflow
 import pandas as pd
 import pytest
 from mlflow import MlflowClient
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 
 from crediscore.data.refresh import file_md5
 from crediscore.flows.runner import (
@@ -168,3 +169,37 @@ def test_a_downloaded_file_with_another_md5_is_an_error(
     log_refreshed_file(path, "0" * 32)  # tag that does not match the bytes
     with pytest.raises(StepError, match="md5 is not"):
         download_refreshed_file("0" * 32, tmp_path / "restored")
+
+
+def test_an_invalid_alias_error_is_not_read_as_no_champion(
+    monkeypatch: pytest.MonkeyPatch, tracking: MlflowClient
+) -> None:
+    # Only "alias ... not found" means no champion; any other invalid-alias
+    # error must surface instead of triggering a bootstrap retrain.
+    def broken(self: MlflowClient, name: str, alias: str) -> None:
+        raise mlflow.exceptions.MlflowException(
+            "invalid alias name 'champion!'", error_code=INVALID_PARAMETER_VALUE
+        )
+
+    monkeypatch.setattr(MlflowClient, "get_model_version_by_alias", broken)
+    with pytest.raises(mlflow.exceptions.MlflowException, match="invalid alias"):
+        model_version_hash("champion")
+
+
+def test_a_failed_upload_marks_the_run_failed_and_raises(
+    monkeypatch: pytest.MonkeyPatch, tracking: MlflowClient, tmp_path: Path
+) -> None:
+    path = tmp_path / "train_v.parquet"
+    pd.DataFrame({"a": [1]}).to_parquet(path)
+
+    def broken(self: MlflowClient, run_id: str, local_path: str) -> None:
+        raise OSError("artifact store full")
+
+    monkeypatch.setattr(MlflowClient, "log_artifact", broken)
+    with pytest.raises(OSError, match="store full"):
+        log_refreshed_file(path, file_md5(path))
+    experiment = tracking.get_experiment_by_name(DATA_EXPERIMENT)
+    assert experiment is not None
+    (run,) = tracking.search_runs([experiment.experiment_id])
+    assert run.info.status == "FAILED"
+    assert download_refreshed_file(file_md5(path), tmp_path / "restored") is None
